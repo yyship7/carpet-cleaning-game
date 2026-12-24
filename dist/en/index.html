@@ -3657,6 +3657,7 @@ window.CarpetText = {
     updateProgress(true);
     updateBucket(true);
     refreshHud();
+    if (window.Plat) window.Plat.levelStart(level, 'level');
   }
   function markAll() { S.rowDirty.fill(1); S.dMin = 0; S.dMax = S.gh - 1; }
   function snapshot(withItems) {
@@ -4793,6 +4794,7 @@ window.CarpetText = {
     S.finished = true; S.spots = null;
     if (window.Plat) window.Plat.stop();
     S.finalClean = S.clean; S.finalStars = Math.max(1, starsFor(S.clean));
+    if (window.Plat) window.Plat.levelEnd(true, { stars: S.finalStars });
     S.ending = { t: 0, dur: 1.5, won: false };
     if (V.z > 1) goView(1, 0, 0, 0.25);            // step back to see the whole rug
     updateHidden(); updateDone(0); ui.find.classList.remove('show'); ui.hint.classList.remove('show');
