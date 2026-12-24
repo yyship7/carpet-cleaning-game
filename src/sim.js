@@ -41,16 +41,30 @@
   }
 
   // ------------------------------------------------------------------ difficulty
+  // Learning curve: one new idea at a time, each given a few carpets to sink in.
+  //   1-2  spray, brush, squeegee in any order works, one round is enough
+  //   3    the pile has to be wet before the foam cleans        4    foam has to be rinsed before the squeegee
+  //   6    oil                                                  8    dried mud
+  // From 7 on every fourth carpet is a breather, so effort rises in waves instead of a straight climb.
   function params(level) {
     const L = Math.max(1, level | 0);
-    const k = 1 - Math.exp(-(L - 1) / 16);
+    const k = 1 - Math.exp(-(L - 1) / 14), rest = L >= 7 && L % 4 === 3;
     return {
-      level: L,
-      depth: 0.58 + 1.50 * k + 0.02 * Math.min(30, L - 1) + (L > 1 ? 0.07 : 0),  // average layers of embedded dirt
-      hard: 0.80 + 0.55 * k,                                // how firmly it sits (more scrubbing, more soaking)
-      stain: Math.min(1.7, 0.9 + 0.06 * (L - 1)),          // stain strength
-      oil: L < 3 ? 0 : Math.min(0.55, 0.28 + 0.03 * (L - 3)), // share of stains that are oil
-      crust: L < 5 ? 0 : Math.min(9, 2 + Math.floor((L - 5) / 2)) // number of dried mud lumps
+      level: L, rest,
+      depth: (0.26 + 1.62 * k) * (rest ? 0.6 : 1),           // average layers of embedded dirt
+      hard: 0.65 + 0.6 * k,                                  // how firmly it sits (more scrubbing, more soaking)
+      stain: Math.min(1.6, 0.4 + 0.11 * (L - 1)) * (rest ? 0.7 : 1), // stain strength
+      dryHelp: L < 3 ? 1 : 0,                                // 1 = foam cleans even where the pile is not soaked
+      rinseHelp: L < 4 ? 1 : 0,                              // 1 = the squeegee takes scrubbed dirt without rinsing first
+      oil: L < 6 || rest ? 0 : Math.min(0.55, 0.25 + 0.025 * (L - 6)),   // share of stains that are oil
+      crust: L < 8 || rest ? 0 : Math.min(9, 2 + Math.floor((L - 8) / 3)) // number of dried mud lumps
+    };
+  }
+  // tool sizes in css px for the bought upgrades; the only place they are defined
+  function toolSizes(up) {
+    return {
+      spray: 34 + 3 * up.spray, brush: 42 + 3.5 * up.brush, blade: 66 + 8 * up.squeegee,
+      sprayPow: 1.5 + 0.12 * up.spray, brushPow: 1.4 + 0.12 * up.brush
     };
   }
 
@@ -263,7 +277,7 @@
   }
   function brushStamp(s, gx, gy, R, e, b, C) {
     const { gw, gh, surf, deep, stain, kind, soft, crust, loose, foam, soak, nz } = s;
-    const hard = s.p.hard, R2 = R * R, RF = R * FOAM_SPREAD, qF = FOAM_SPREAD * FOAM_SPREAD;
+    const help = s.p.dryHelp > 0, hard = s.p.hard, R2 = R * R, RF = R * FOAM_SPREAD, qF = FOAM_SPREAD * FOAM_SPREAD;
     const x0 = Math.max(0, Math.floor(gx - RF)), x1 = Math.min(gw - 1, Math.ceil(gx + RF));
     const y0 = Math.max(0, Math.floor(gy - RF)), y1 = Math.min(gh - 1, Math.ceil(gy + RF));
     const kd = e * T.deep * (0.75 + 0.5 * b) / hard, ks = e * T.stain * (0.3 + 0.9 * b) / hard;
@@ -285,7 +299,7 @@
           if (crust[i] > 0.12) continue;
           crust[i] = 0;
         }
-        const wet = soak[i] >= LATHER ? 1 : Math.pow(soak[i] / LATHER, 3) * 0.12;
+        const wet = help || soak[i] >= LATHER ? 1 : Math.pow(soak[i] / LATHER, 3) * 0.12;
         if (wet < 1) C.dry++;
         foam[i] = Math.min(1, foam[i] + e * T.foam * w * (0.6 + 0.4 * wet) * (0.6 + 0.8 * nz[i]));
         const lather = wet * Math.min(1, 0.15 + foam[i] * 1.7);
@@ -329,11 +343,11 @@
       return 0;
     }
     s.stamp[i] = b.strokeId; C.area++;
-    const wet = w > 0.05 || s.soak[i] > 0.3, f = s.foam[i], lo = s.loose[i], v0 = visible(s, i);
+    const help = s.p.rinseHelp, wet = w > 0.05 || s.soak[i] > 0.3, f = s.foam[i], lo = s.loose[i], v0 = visible(s, i);
     let vol = w * 0.97 + f * 0.25, dirt = w * s.waterDirt[i] * 0.97;
     s.water[i] = w * 0.03;
-    if (lo > 0) { const c = lo * (wet ? 0.12 : 0.03); s.loose[i] = lo - c; dirt += c; if (s.loose[i] < 0.004) s.loose[i] = 0; }
-    if (s.surf[i] > 0) { const c = s.surf[i] * (wet ? 0.22 : 0.06); s.surf[i] -= c; dirt += c * W_SURF; }
+    if (lo > 0) { const c = lo * lerp(wet ? 0.12 : 0.03, 0.96, help); s.loose[i] = lo - c; dirt += c; if (s.loose[i] < 0.004) s.loose[i] = 0; }
+    if (s.surf[i] > 0) { const c = s.surf[i] * lerp(wet ? 0.22 : 0.06, wet || f > 0.2 ? 0.9 : 0.3, help); s.surf[i] -= c; dirt += c * W_SURF; }
     s.foam[i] = f * 0.02;                       // the blade wipes the foam away and shows what is underneath
     if (wet) { vol += Math.max(0, s.soak[i] - 0.42) * 0.3; s.soak[i] = Math.min(s.soak[i], 0.42); s.sheen[i] = 1; }
     if (s.loose[i] > 0.35) C.loose++; else if (s.deep[i] + s.stain[i] > 0.3) C.deep++;
@@ -506,7 +520,7 @@
   }
 
   root.CarpetSim = {
-    PASS, STAR2, STAR3, params, create, setTools, spray, brush, bladeBegin, bladeMove, bladeEnd, slotPos,
+    PASS, STAR2, STAR3, params, toolSizes, create, setTools, spray, brush, bladeBegin, bladeMove, bladeEnd, slotPos,
     tick, measure, visible, takeSections, takeEdge, takeHint, hotspots
   };
 })(typeof window !== 'undefined' ? window : globalThis);

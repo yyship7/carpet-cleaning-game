@@ -21,11 +21,10 @@
     { id: 'car', name: '玩具小车' }, { id: 'ring', name: '小戒指' }, { id: 'marble', name: '玻璃珠' },
     { id: 'clip', name: '发夹' }, { id: 'dice', name: '骰子' }, { id: 'pencil', name: '铅笔头' }
   ];
-  const TUTORIAL = [
-    { tool: 'spray', title: '① 喷枪冲透', text: '慢慢冲，把地毯冲湿冲透。颜色变深了才算透，干的地方泡沫洗不进去。' },
-    { tool: 'brush', title: '② 刷子搓泡', text: '来回搓，把毛里的脏搓进泡沫。泡沫变成棕色，就是吸满了。' },
-    { tool: 'spray', title: '③ 再冲一遍', text: '把棕色泡沫冲开，脏才会跑到水里。' },
-    { tool: 'squeegee', title: '④ 刮板刮走', text: '把脏水一路推出地毯。<br>脏得深的地方要多洗几轮，水会从黑变清。' }
+  const TUTORIAL = [                               // shown one at a time while washing the first carpet
+    { tool: 'spray', text: '按住拖动，把地毯冲湿' },
+    { tool: 'brush', text: '换刷子，来回刷出泡沫' },
+    { tool: 'squeegee', text: '换刮板，从上往下刮，花纹就出来了' }
   ];
   const HINTS = {                                  // text, tool that helps
     dryBrush: ['底下还是干的，泡沫洗不进去，先用喷枪冲透', 'spray'],
@@ -165,11 +164,7 @@
 .cw-cell{background:#f3fbfb;border-radius:16px;padding:8px 4px;font-size:12px;font-weight:800;color:#3c6f76}
 .cw-cell canvas{width:46px;height:46px;display:block;margin:0 auto 4px}
 .cw-cell.lock{color:#a9c5c8}
-.cw-tut{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 118px);transform:translateX(-50%);width:min(88vw,360px);background:#fff;border-radius:22px;padding:14px 16px 12px;box-shadow:0 12px 36px rgba(30,100,110,.28);text-align:center;z-index:21;animation:cwPop .3s cubic-bezier(.3,1.5,.6,1)}
-.cw-tut h3{margin:0 0 4px;font-size:18px;color:#1f6b75}.cw-tut p{margin:0 0 8px;font-size:15px;color:#3f6c73;line-height:1.5}
-.cw-tut small{color:#7aa6ab;font-weight:700}
 .cw-dots{display:flex;gap:6px;justify-content:center;margin:6px 0}.cw-dots i{width:8px;height:8px;border-radius:4px;background:#d4ebed}.cw-dots i.f{background:#3cc0d4;width:18px}
-.cw-tutbg{position:absolute;inset:0;z-index:20;background:rgba(214,238,242,.35)}
 @keyframes cwFloat{0%{opacity:0;transform:translate(-50%,-30%) scale(.6)}15%{opacity:1;transform:translate(-50%,-50%) scale(1.08)}100%{opacity:0;transform:translate(-50%,-160%) scale(1)}}
 @keyframes cwPulse{0%,100%{transform:translateY(-5px) scale(1)}50%{transform:translateY(-5px) scale(1.07)}}
 @keyframes cwBob{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
@@ -304,15 +299,16 @@
   const FX = { sprayLoad: 0, scrubAmt: 0, lather: 0, sqSpeed: 0, sqWet: 0, sqDirt: 0, lastVib: 0, lastPop: 0, lastCrack: -9, brushRot: 0, wetFade: 1 };
 
   // ------------------------------------------------------------------ tool sizes (css px)
-  const sqHalfCss = () => 50 + 9.5 * save.up.squeegee;
-  const sprayRCss = () => 22 + 2.75 * save.up.spray;
-  const brushRCss = () => 28 + 3.5 * save.up.brush;
+  const sizes = () => Sim().toolSizes(save.up);
+  const sqHalfCss = () => sizes().blade;
+  const sprayRCss = () => sizes().spray;
+  const brushRCss = () => sizes().brush;
   function applyTools() {
     if (!S) return;
     const k = 2 / (L.sx + L.sy);                  // css px -> cells
     Sim().setTools(S, {
-      sprayR: sprayRCss() * k, sprayPow: 1.08 + 0.11 * save.up.spray,
-      brushR: brushRCss() * k, brushPow: 1.08 + 0.11 * save.up.brush,
+      sprayR: sprayRCss() * k, sprayPow: sizes().sprayPow,
+      brushR: brushRCss() * k, brushPow: sizes().brushPow,
       bladeHalf: sqHalfCss() * k
     });
   }
@@ -1346,7 +1342,7 @@
     }
   }
   function pollHint(dt) {
-    if (P.id === null || (S.hintT += dt) < 0.4) return;
+    if (S.coach != null || P.id === null || (S.hintT += dt) < 0.4) return;
     S.hintT = 0;
     const k = Sim().takeHint(S), h = HINTS[k];
     if (!h || S.time - S.hintLast < 5 || (S.hintN[k] | 0) >= 4) return;
@@ -1687,55 +1683,43 @@
     const close = el('button', 'cw-btn gray', '返回', card);
     close.addEventListener('click', () => { aCall('tap'); closeOverlay(ov); });
   }
-  // first carpet with oil or dried mud: one card that says how it is different
+  // something new on this carpet: one line above the rug, never a card, so the washing is not interrupted
   function maybeIntro() {
-    const pr = Sim().params(S.level), rows = [];
-    if (pr.oil > 0 && !save.seen.oil) rows.push(['oil', '油渍', '先打上泡沫，泡到颜色变浅，再来回搓。']);
-    if (pr.crust > 0 && !save.seen.crust) rows.push(['crust', '干泥块', '干着刷不动。先用喷枪冲湿，再冲碎或搓开都行。']);
-    if (overlayOpen) return;
-    if (!rows.length) { nudgeUpgrade(); return; }
-    const ov = overlay(), card = el('div', 'cw-card', null, ov);
-    el('h2', null, '新的脏东西', card);
-    for (const r of rows) {
-      const row = el('div', 'cw-row', null, card);
-      el('div', 'ic', ICON[r[0]], row);
-      el('div', 'tx', `<b>${r[1]}</b><small style="font-size:14px;line-height:1.45">${r[2]}</small>`, row);
-    }
-    const ok = el('button', 'cw-btn', '开始洗', card);
-    ok.addEventListener('click', () => { aCall('tap'); for (const r of rows) save.seen[r[0]] = true; store(); closeOverlay(ov); nudgeUpgrade(); });
+    if (S.level === 1 && !save.tut2) { startCoach(); return; }
+    const pr = Sim().params(S.level);
+    const news = [
+      ['soak', !pr.dryHelp, '这张更厚：先冲到颜色变深，再刷'],
+      ['rinse', !pr.rinseHelp, '脏变多了：刷完再冲一遍，然后刮'],
+      ['oil', pr.oil > 0, '有油渍：打上泡沫泡一会儿，再来回搓'],
+      ['crust', pr.crust > 0, '有干泥块：先用喷枪冲湿，再搓开']
+    ].filter(r => r[1] && !save.seen[r[0]]);
+    if (!news.length) { nudgeUpgrade(); return; }
+    for (const r of news) save.seen[r[0]] = true;
+    store();
+    showHint(news[news.length - 1][2], 4500);
   }
   // coins waiting to be spent make the next carpets needlessly tiring: say so once per carpet
   function nudgeUpgrade() {
     if (S.level > 1 && UPGRADES.some(u => save.up[u.id] < u.costs.length && save.coins >= u.costs[save.up[u.id]])) showHint('金币够升级工具了，升级后洗得更省力', 4000);
   }
-  function showTutorial() {
-    overlayOpen = true;
-    const bg = el('div', 'cw-tutbg', null, ui.wrap);
-    let step = 0;
-    const box = el('div', 'cw-tut', null, ui.wrap);
-    const draw = () => {
-      const s = TUTORIAL[step];
-      setTool(s.tool);
-      for (const k in ui.tools) ui.tools[k].classList.toggle('pulse', k === s.tool);
-      box.innerHTML = `<h3>${s.title}</h3><p>${s.text}</p><div class="cw-dots">${TUTORIAL.map((_, k) => `<i class="${k === step ? 'f' : ''}"></i>`).join('')}</div><small>${step < TUTORIAL.length - 1 ? '点击继续' : '点击开始洗地毯'}</small>`;
-    };
-    const next = (e) => {
-      if (e && e.preventDefault) e.preventDefault();
-      aCall('tap');
-      step++;
-      if (step >= TUTORIAL.length) {
-        bg.remove(); box.remove();
-        for (const k in ui.tools) ui.tools[k].classList.remove('pulse');
-        save.tut = save.tut2 = true; store();
-        overlayOpen = !!ui.wrap.querySelector('.cw-ov');
-        setTool('spray'); maybeIntro();
-        return;
-      }
-      draw();
-    };
-    bg.addEventListener('click', next); box.addEventListener('click', next);
-    draw();
-    ui.tutBox = box;
+  // ------------------------------------------------------------------ first carpet: learn by doing
+  // The next tool glows and one line says what to do; it moves on when enough of the rug is wet / foamy / wiped.
+  function startCoach() { S.coach = 0; S.coachAt = -1; }
+  function stepCoach() {
+    if (S.coach == null) return;
+    let n = 0, wet = 0, foam = 0;
+    for (let i = 7; i < S.n; i += 41) { n++; if (S.soak[i] > 0.45) wet++; if (S.foam[i] > 0.25) foam++; }
+    if (S.coach === 0 && (wet > n * 0.7 || foam > n * 0.3)) S.coach = 1;
+    if (S.coach === 1 && foam > n * 0.65) S.coach = 2;
+    if (S.clean > 0.45) {                         // the pattern is showing: they have got it
+      S.coach = null; save.tut = save.tut2 = true; store();
+      ui.hint.classList.remove('show');
+      for (const k in ui.tools) ui.tools[k].classList.remove('pulse');
+      return;
+    }
+    const s = TUTORIAL[S.coach];
+    if (S.coachAt !== S.coach || !ui.hint.classList.contains('show')) { S.coachAt = S.coach; showHint(s.text, 60000); }
+    for (const k in ui.tools) ui.tools[k].classList.toggle('pulse', k === s.tool && k !== tool);
   }
 
   // ------------------------------------------------------------------ main loop
@@ -1752,7 +1736,7 @@
       pollHint(dt);
       stepDrain();
       if (frameNo % 6 === 0) { updateProgress(false); stepSectionsQueue(); }
-      if (frameNo % 10 === 0) checkItems();
+      if (frameNo % 10 === 0) { checkItems(); stepCoach(); }
     }
     stepShines(dt);
     if (S.spots && (S.spots.t += dt) > 2.5) S.spots = null;
@@ -1797,7 +1781,7 @@
     ui.mute.innerHTML = save.muted ? ICON.mute : ICON.sound;
     newLevel();
     setTool('spray');
-    if (!save.tut2) showTutorial(); else maybeIntro();
+    maybeIntro();
     running = true;
     raf(loop);
   }
@@ -1833,7 +1817,7 @@
     },
     step(n, dt) { for (let k = 0; k < (n || 1); k++) step(dt || 1 / 60, k === n - 1); },
     render() { updateImages(); render(); },
-    closeOverlays() { ui.wrap.querySelectorAll('.cw-ov,.cw-tutbg,.cw-tut').forEach(e => e.remove()); overlayOpen = false; for (const k in ui.tools) ui.tools[k].classList.remove('pulse'); save.tut = save.tut2 = true; },
+    closeOverlays() { ui.wrap.querySelectorAll('.cw-ov,.cw-tutbg,.cw-tut').forEach(e => e.remove()); overlayOpen = false; for (const k in ui.tools) ui.tools[k].classList.remove('pulse'); save.tut = save.tut2 = true; if (S) S.coach = null; },
     ui
   };
 

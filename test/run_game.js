@@ -12,7 +12,7 @@ const { Bot, strategies } = require('./balance');
 const ROOT = path.join(__dirname, '..'), OUT = path.join(__dirname, 'out');
 fs.mkdirSync(OUT, { recursive: true });
 const arg = {}; for (const a of process.argv.slice(2)) { const m = /^--?([\w]+)(?:=(.*))?$/.exec(a); if (m) arg[m[1]] = m[2] === undefined ? true : m[2]; }
-const STAGE_LEVEL = +(arg.level || process.env.LEVEL || 5), SHOTS = String(arg.shots || '1,3,5,8,12').split(',').map(Number);
+const STAGE_LEVEL = +(arg.level || process.env.LEVEL || 8), SHOTS = String(arg.shots || '1,3,6,7,8,12').split(',').map(Number);
 const want = (part) => !arg.only || String(arg.only).split(',').includes(part);
 const FRAME = 1000 / 60, KEY = 'carpetwash.v1';
 
@@ -59,10 +59,6 @@ const button = (text) => $$('button').find(b => b.textContent.replace(/\s/g, '')
 const pct = () => G.cleanPercent();
 const stored = () => JSON.parse(localStorage.getItem(KEY));
 const hintText = () => { const h = $('.cw-hint'); return h.classList.contains('show') ? h.textContent : ''; };
-function skipCards() {   // tutorial and "new kind of dirt" cards
-  for (let k = 0; k < 9 && $('.cw-tut'); k++) { $('.cw-tut').click(); tick(1); }
-  for (let k = 0; k < 4 && $('.cw-ov') && button('开始洗'); k++) { button('开始洗').click(); tick(1); }
-}
 
 // ---------------------------------------------------------------- pictures
 const shots = [];
@@ -84,7 +80,7 @@ function contactSheet() {
 class Player extends Bot {
   constructor() {
     super(null); this.attach(G.state, 77);
-    const u = G.save.up; this.sprayR = (22 + 2.75 * u.spray) / L().sx; this.brushR = (28 + 3.5 * u.brush) / L().sx; this.half = (50 + 9.5 * u.squeegee) / L().sx;
+    const z = window.CarpetSim.toolSizes(G.save.up); this.sprayR = z.spray / L().sx; this.brushR = z.brush / L().sx; this.half = z.blade / L().sx;
     this.onShot = null; canvas.muted = true;
   }
   take(t) { if (this.tool !== t) { if (this.tool) this.wait(0.6); this.tool = t; } if (G.tool !== t) $$('.cw-tool')[{ spray: 0, brush: 1, squeegee: 2 }[t]].click(); }
@@ -114,7 +110,7 @@ if (want('shots')) {
     const p = window.CarpetSim.params(lv); let oil = 0; for (let i = 0; i < S.stain.length; i++) if (S.kind[i] === 2 && S.stain[i] > 0.1) oil++;
     check(!!p.oil === oil > 0, `第${lv}关 油渍与 params 一致`, `params.oil=${p.oil} 油渍格=${oil}`);
     check(!!p.crust === sum(S.crust) > 0, `第${lv}关 干泥块与 params 一致`, `params.crust=${p.crust} 泥块=${sum(S.crust).toFixed(0)}`);
-    check((lv >= 3) === (oil > 0) && (lv >= 5) === (sum(S.crust) > 0), `第${lv}关 油渍从第3张、泥块从第5张出现`, '');
+    check((lv >= 6 && !p.rest) === (oil > 0) && (lv >= 8 && !p.rest) === (sum(S.crust) > 0), `第${lv}关 油渍从第6张、泥块从第8张出现，放松关没有`, '');
     snap('dirty_L' + String(lv).padStart(2, '0'), 'L' + lv + ' dirty');
   }
 }
@@ -124,12 +120,16 @@ if (want('rules')) {
   section('新玩家：引导');
   open(null);
   check(G.level === 1 && G.save.coins === 0, '全新存档从第 1 张开始', '');
-  check(!!$('.cw-tut'), '第一次打开有引导', $('.cw-tut') ? $('.cw-tut h3').textContent : '没有');
-  { // the carpet must not react while the tutorial is up
-    const a = dirtSums().join(); pev('pointerdown', cssX(80), cssY(100)); tick(10); pev('pointerup', cssX(80), cssY(100)); check(a === dirtSums().join(), '引导没关时不能洗', '');
+  check(!$('.cw-ov') && !$('.cw-tut'), '第一次打开没有弹窗，直接能洗', '');
+  tick(12); check(/冲湿/.test(hintText()) && G.tool === 'spray', '第一步：提示用喷枪冲湿', hintText());
+  { // learn by doing: each step moves on by itself once the rug is wet / foamy / wiped
+    const g = new Player(), lit = () => [...$$('.cw-tool')].findIndex(b => b.classList.contains('pulse'));
+    g.sprayAll(); tick(12); check(/刷子/.test(hintText()) && lit() === 1, '冲湿后提示换刷子，刷子发亮', hintText());
+    g.brushAll(2); tick(12); check(/刮板/.test(hintText()) && lit() === 2, '起泡后提示换刮板，刮板发亮', hintText());
+    g.squeegeeAll(); tick(12); check(G.save.tut && !hintText() && lit() === -1, '刮出花纹后引导自己结束', pct() + '%');
+    check(shownDone(), '第 1 张只洗一轮就能收工', `${pct()}%  ${g.t.toFixed(0)}s`);
   }
-  let n = 0; while ($('.cw-tut') && n < 12) { $('.cw-tut').click(); n++; tick(2); }
-  check(!$('.cw-tut') && !$('.cw-tutbg') && G.save.tut, '引导能点完', n + ' 步'); check(G.tool === 'spray', '引导后默认喷枪', G.tool);
+  G.setTool('spray'); G.gotoLevel(3); tick(2);
   snap('00_start', 'start');
 
   section('触点与多指');
@@ -162,8 +162,8 @@ if (want('rules')) {
     pev('pointerup', cssX(20), cssY(y)); tick(1);
     for (let x = 30; x < S.gw - 30; x++) foam = Math.max(foam, S.foam[(y | 0) * S.gw + x]);
     check(foam > 0.5, '干地毯也能刷出泡沫', 'foam=' + foam.toFixed(2)); check(/干|冲/.test(seen), '干刷时提示先冲透', seen || '没有提示');
-    const deepDrop = 1 - dirtSums()[1] / dry[1]; check(deepDrop < 0.02, '干刷几乎洗不掉深层脏', (deepDrop * 100).toFixed(2) + '%');
-    secs(6);
+    const deepDrop = 1 - dirtSums()[1] / dry[1]; check(deepDrop < 0.05, '第 3 张起，干刷几乎洗不掉深层脏', (deepDrop * 100).toFixed(2) + '%');
+    secs(6); G.gotoLevel(1); tick(2);
   }
 
   section('洗到 90%：不会自动过关');
@@ -172,8 +172,8 @@ if (want('rules')) {
   p.onShot = (b) => { if (doneAt == null && shownDone()) doneAt = b.s.clean; };
   const early = $('.cw-done'); click(early); tick(2); check(!G.state.finished, '不到 90% 时点收工位置无效', pct() + '%');
   strategies[5](p); console.log(`  一轮后 ${pct()}%  ${p.t.toFixed(0)}s`);
-  check(p.s.clean < 0.9, '第 1 张认真洗一轮也还没到 90%', pct() + '%');
   washUntil(p, 0.9);
+  { const S = p.s; for (let y = 20; y < S.gh - 20 && S.clean > 0.93; y++) { for (let x = 20; x < S.gw - 20; x++) S.deep[y * S.gw + x] = 0.4; window.CarpetSim.measure(S); } tick(12); }   // the first carpet comes out spotless: put a strip of dirt back to test one star
   check(p.s.clean >= 0.9, '真人洗法能洗到 90%', `${pct()}%  ${p.t.toFixed(0)}s`);
   tick(12); check(shownDone(), '到 90% 才出现收工按钮', $('.cw-done').textContent + ' 首次出现时 ' + (doneAt == null ? '-' : (doneAt * 100).toFixed(1) + '%'));
   secs(12); check(!G.state.finished && !$('.cw-cmp'), '到 90% 放着 12 秒也不自动过关', pct() + '%');
@@ -227,7 +227,7 @@ if (want('rules')) {
     check(stored().up.squeegee === G.save.up.squeegee && stored().coins === G.save.coins, '升级存档', '');
     button('返回').click(); tick(1); check(!$('.cw-ov'), '升级页能关', '');
     G.setTool('squeegee'); pev('pointerdown', cssX(60), cssY(60)); tick(1); pev('pointermove', cssX(60), cssY(80)); tick(1); R0 = S.blade.half * L().sx; pev('pointerup', cssX(60), cssY(80)); tick(1);
-    check(Math.abs(R0 - (50 + 9.5 * G.save.up.squeegee)) < 1, '刮板真的变宽了', R0.toFixed(1) + ' css px');
+    check(Math.abs(R0 - window.CarpetSim.toolSizes(G.save.up).blade) < 1, '刮板真的变宽了', R0.toFixed(1) + ' css px');
     G.save.coins = 0; up.click(); tick(1); check($$('.cw-ov .cw-row .cw-btn').every(b => b.disabled), '没钱时不能买', ''); button('返回').click(); tick(1);
     book.click(); tick(1); check(/洗净地毯 1 张/.test($('.cw-ov').textContent), '收藏册', $('.cw-ov p').textContent); check($$('.cw-cell').length === 9, '收藏册九格', ''); button('返回').click(); tick(1);
     const m = $('.cw-ibtn'); m.click(); tick(1); check(G.save.muted && stored().muted, '静音开关', ''); m.click(); tick(1); check(!G.save.muted, '取消静音', '');
@@ -254,7 +254,7 @@ if (want('wash')) {
   const u = Math.min(4, Math.floor((STAGE_LEVEL - 1) / 4));
   open({ level: STAGE_LEVEL, tut: true, tut2: true, up: { squeegee: u, spray: u, brush: u } });
   const pr = window.CarpetSim.params(STAGE_LEVEL), card = $('.cw-ov');
-  check(!!card === (!!pr.oil || !!pr.crust), '第一次遇到油渍/泥块有说明卡', card ? card.textContent.slice(0, 40) : '没有'); skipCards(); check(!$('.cw-ov'), '说明卡能关', '');
+  check(!card, '新的脏东西不弹窗', ''); check(!!hintText() === (!!pr.oil || !!pr.crust), '第一次遇到油渍/泥块有一行提示', hintText());
   inv.allowFinish = false; inv.autoFinish = 0;
   const S = G.state, p = new Player(); let k = 0;
   const shot = (l) => { paint(); snap(`stage_L${STAGE_LEVEL}_${String(k++).padStart(2, '0')}_${l}`, `L${STAGE_LEVEL} ${l} ${pct()}%`); canvas.muted = true; };
@@ -277,7 +277,7 @@ if (want('save')) {
   open(old); const s = G.save;
   check(G.level === 7 && s.level === 7, '关卡保留', '第 ' + G.level + ' 张');
   for (const k in old) check(JSON.stringify(s[k]) === JSON.stringify(old[k]), '保留 ' + k, JSON.stringify(s[k]));
-  skipCards(); check(!$('.cw-tut') && !$('.cw-ov'), '新引导/说明能关掉', '');
+  check(!$('.cw-ov'), '旧存档打开没有弹窗', '');
   { const at = [80.5, 100.5], b = G.state.soak.slice(); G.setTool('spray'); pev('pointerdown', cssX(at[0]), cssY(at[1])); tick(10); pev('pointerup', cssX(at[0]), cssY(at[1])); tick(1); check(centre(b, G.state.soak)[2] > 0, '旧存档能接着洗', ''); }
   for (const k in old) check(JSON.stringify(stored()[k]) === JSON.stringify(old[k]), '写回后仍保留 ' + k, JSON.stringify(stored()[k]));
   for (const [name, bad] of [['坏 JSON', '{oops'], ['null', 'null'], ['乱类型', '{"level":"x","coins":-5,"up":null,"best":3}']]) {

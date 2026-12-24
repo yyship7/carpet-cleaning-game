@@ -9,7 +9,7 @@ const SRC = path.join(__dirname, '../src');
 const GW = 175, GH = 290, CELL = 2;                    // 1 cell = 2 css px
 const FPS = 60, DT = 1 / FPS, SPEED = 800 / CELL / FPS; // cells per frame
 const T_TOOL = 0.6, T_LIFT = 0.15, LIMIT = 8 * 60;
-const LEVELS = [1, 2, 3, 5, 8, 12, 20, 30];
+const LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 12, 20, 30];
 const NAMES = { 1: '只刮', 2: '刷完就刮', 3: '冲完就刮', 4: '一轮了事', 5: '完整一轮', 6: '完整多轮' };
 // a player who spends coins as they come buys roughly one upgrade per level: brush, spray, squeegee in turn
 const plausibleUp = (level) => { const t = Math.min(12, Math.round((level - 1) * 0.85)); return [Math.ceil((t - 1) / 3), Math.ceil(t / 3), Math.ceil((t - 2) / 3)].map(v => Math.max(0, v)); };
@@ -30,9 +30,9 @@ class Bot {
     const Sim = window.CarpetSim, P = window.CarpetPatterns, seed = (gameSeed(level) + (seedAdd || 0) * 7919) >>> 0;
     Math.random = rng(seed ^ 0x9999);
     const s = Sim.create({ gw: GW, gh: GH, level, seed, dirt: P.dirt(GW, GH, seed, level) });
-    const [us, ub, uq] = triple(up);
-    this.sprayR = (22 + 2.75 * us) / CELL; this.brushR = (28 + 3.5 * ub) / CELL; this.half = (50 + 9.5 * uq) / CELL;
-    Sim.setTools(s, { sprayR: this.sprayR, sprayPow: 1.08 + 0.11 * us, brushR: this.brushR, brushPow: 1.08 + 0.11 * ub, bladeHalf: this.half });
+    const [us, ub, uq] = triple(up), z = Sim.toolSizes({ spray: us, brush: ub, squeegee: uq });
+    this.sprayR = z.spray / CELL; this.brushR = z.brush / CELL; this.half = z.blade / CELL;
+    Sim.setTools(s, { sprayR: this.sprayR, sprayPow: z.sprayPow, brushR: this.brushR, brushPow: z.brushPow, bladeHalf: this.half });
     this.attach(s, seed ^ 0x1234);
   }
   attach(s, seed) {     // also used by run_game.js, which drives the real game with pointer events instead
@@ -237,20 +237,27 @@ async function main() {
   const id = (r) => `第${r.level}关 ${r.name} 升级${upName(r.up)}` + (r.seed ? ` 种子${r.seed}` : '');
   for (const r of res) {
     check(!r.bad, `${id(r)}: NaN/Infinity in the sim state`);
-    if (r.strat <= 4) check(r.best < 0.9, `${id(r)}: 偷懒也能到 ${(r.best * 100).toFixed(1)}% (应 <90%)`);
+    if (r.strat === 1 || (r.strat <= 4 && r.level >= 4)) check(r.best < 0.9, `${id(r)}: 偷懒也能到 ${(r.best * 100).toFixed(1)}% (应 <90%)`);
     if (r.strat === 6 && !r.fixed) {
       check(r.t95, `${id(r)}: 到不了 95%，停在 ${(r.clean * 100).toFixed(1)}%`); check(r.t99, `${id(r)}: 到不了 99%，停在 ${(r.clean * 100).toFixed(1)}%`);
-      if (r.level === 1) check(r.t90 >= 60 && r.t90 <= 100, `${id(r)}: 到 90% 用 ${r.t90 && r.t90.toFixed(0)}s (应 60–100s)`);
-      check(r.t90 && r.t90 <= 240, `${id(r)}: 到 90% 用 ${r.t90 && r.t90.toFixed(0)}s (应 ≤240s)`);
+      if (r.level === 1) check(r.t90 >= 15 && r.t90 <= 35, `${id(r)}: 到 90% 用 ${r.t90 && r.t90.toFixed(0)}s (应 15–35s)`);
+      check(r.t90 && r.t90 <= 120, `${id(r)}: 到 90% 用 ${r.t90 && r.t90.toFixed(0)}s (应 ≤120s)`);
     }
   }
-  // difficulty: with the same tools every later carpet takes longer; with upgrades it still needs more rounds than the first
-  const pure = levels.map(l => res.find(r => r.strat === 6 && r.level === l && r.seed === 0 && (r.fixed || (l === 1 && !r.fixed)))).filter(Boolean);
-  const T = (r) => r.t99 ? r.t90 + r.t99 : 2 * LIMIT + (1 - r.clean) * 1000;   // time to 90 % + time to 99 %; ran out of time: rank by what was left
-  for (let k = 1; k < pure.length; k++) check(T(pure[k]) > T(pure[k - 1]), `第${pure[k].level}关 同样工具 没有比第${pure[k - 1].level}关更难 (${T(pure[k]).toFixed(0)} / ${T(pure[k - 1]).toFixed(0)})`);
-  const own = levels.map(l => res.find(r => r.strat === 6 && r.level === l && r.seed === 0 && !r.fixed)).filter(Boolean);
-  for (let k = 1; k < own.length; k++) check(own[k].rounds >= own[k - 1].rounds, `第${own[k].level}关 用了 ${own[k].rounds} 轮，比第${own[k - 1].level}关 (${own[k - 1].rounds} 轮) 少`);
-  if (own.length > 1 && own[own.length - 1].level >= 12) check(own[own.length - 1].t90 > own[0].t90 * 1.3, '升级后最后一关没有明显比第一关久');
+  for (const r of res) if (r.strat === 4 && r.level <= 3) check(r.best >= 0.9, `${id(r)}: 前 3 关洗一轮就该过关，只有 ${(r.best * 100).toFixed(1)}%`);
+  // the curve: gentle steps up, no sudden walls, and breathers that really are easier than the carpet before them
+  loadSim(); const isRest = (l) => window.CarpetSim.params(l).rest;
+  const of = (f) => levels.map(l => res.find(r => r.strat === 6 && r.level === l && r.seed === 0 && f(r, l))).filter(r => r && r.t90 && r.t99);
+  const pure = of((r, l) => r.fixed || (l === 1 && !r.fixed)), own = of(r => !r.fixed);
+  const T = (r) => r.t90 + r.t99;                                      // time to pass + time to three stars
+  const climb = pure.filter(r => !isRest(r.level));
+  for (let k = 1; k < climb.length; k++) {
+    const a = climb[k - 1], c = climb[k], msg = `第${a.level}→${c.level}关 同样工具 ${T(a).toFixed(0)}→${T(c).toFixed(0)}`;
+    check(T(c) >= T(a) * 0.95, msg + ' 反而变容易'); check(T(c) <= T(a) * 1.7, msg + ' 一下子难太多');
+  }
+  for (const r of pure) if (isRest(r.level)) { const a = pure[pure.indexOf(r) - 1]; if (a) check(r.t90 < a.t90 * 0.8, `第${r.level}关 是放松关，却没有比前一关轻松 (${r.t90.toFixed(0)} / ${a.t90.toFixed(0)}s)`); }
+  if (climb.length > 1 && climb[climb.length - 1].level >= 20) check(T(climb[climb.length - 1]) > T(climb[0]) * 3, '最后一关没有明显比第一关难');
+  if (own.length > 1 && own[own.length - 1].level >= 20) check(own[own.length - 1].t90 > own[0].t90 * 1.8, '升级后最后一关没有明显比第一关久');
   if (arg.json) {
     const out = JSON.stringify({ ok: !bad.length, failures: bad, results: res }, null, 1);
     if (typeof arg.json === 'string') fs.writeFileSync(arg.json, out); else console.log(out);
