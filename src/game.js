@@ -1857,6 +1857,7 @@
     Sim().measure(S);
     if (!force && S.clean < Sim().PASS) { updateDone(0); showHint(T('还差一点，要洗到 90% 才能收工')); return false; }
     S.finished = true; S.spots = null;
+    if (window.Plat) window.Plat.stop();
     S.finalClean = S.clean; S.finalStars = Math.max(1, starsFor(S.clean));
     S.ending = { t: 0, dur: 1.5, won: false };
     if (V.z > 1) goView(1, 0, 0, 0.25);            // step back to see the whole rug
@@ -1878,6 +1879,7 @@
   }
   function resumeLevel() {
     S.finished = false; S.result = false; S.ending = null; FX.wetFade = 1;
+    if (window.Plat) window.Plat.play();
     updateProgress(true);
   }
   // deeper and more thorough = worth more
@@ -1977,12 +1979,27 @@
         closeOverlay(ov); resumeLevel();
       });
     }
-    const btn = el('button', 'cw-btn', T('下一张地毯'), btns);
+    const btn = el('button', 'cw-btn', T('下一张地毯'), btns), Pl = window.Plat;
+    const go = () => { closeOverlay(ov); newLevel(); maybeIntro(); if (Pl) Pl.play(); };
     btn.addEventListener('click', () => {
       if (left) return;
       left = true;
-      aCall('tap'); pay(); closeOverlay(ov); newLevel(); maybeIntro();
+      aCall('tap'); pay();
+      if (Pl) Pl.next(go); else go();
     });
+    // 平台版：看完广告金币翻倍，每张地毯一次。网站版没有 Plat，不会出现
+    if (Pl && Pl.canReward) {
+      const dbl = el('button', 'cw-btn gray', T('🎬 金币 ×2（+{c}）', { c: coins }), btns);
+      dbl.addEventListener('click', () => {
+        if (left || dbl.disabled) return;
+        dbl.disabled = true;
+        Pl.reward('double_coins', () => {
+          pay(); save.coins += coins; store(); refreshHud(); aCall('coin');
+          btns.querySelectorAll('.gray').forEach(b => b.remove());   // 已经结算，不能再回去洗
+          el('p', null, T('金币翻倍！+{c}', { c: coins }), card);
+        }, () => { dbl.disabled = false; });
+      });
+    }
     ui.resultCanvas = cc;
     ui.resultOverlay = ov;
   }
@@ -2141,6 +2158,7 @@
     newLevel();
     setTool('spray');
     maybeIntro();
+    if (window.Plat) window.Plat.play();
     running = true;
     raf(loop);
   }

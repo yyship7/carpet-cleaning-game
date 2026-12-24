@@ -73,5 +73,8 @@ window.CarpetText = {
   '发现 {n} 件宝物 +{c}': 'Items found: {n} +{c}',
   '洗到 95% 有两颗星，金币更多': 'Reach 95% for 2 stars and more coins',
   '洗到 99% 有三颗星，金币最多': 'Reach 99% for 3 stars and the most coins',
-  '再洗一会儿': 'Keep washing', '下一张地毯': 'Next rug'
+  '再洗一会儿': 'Keep washing', '下一张地毯': 'Next rug',
+  // platform builds only (rewarded ad)
+  '🎬 金币 ×2（+{c}）': '🎬 Double coins (+{c})',
+  '金币翻倍！+{c}': 'Coins doubled! +{c}'
 };

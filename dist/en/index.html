@@ -2925,7 +2925,10 @@ window.CarpetText = {
   '发现 {n} 件宝物 +{c}': 'Items found: {n} +{c}',
   '洗到 95% 有两颗星，金币更多': 'Reach 95% for 2 stars and more coins',
   '洗到 99% 有三颗星，金币最多': 'Reach 99% for 3 stars and the most coins',
-  '再洗一会儿': 'Keep washing', '下一张地毯': 'Next rug'
+  '再洗一会儿': 'Keep washing', '下一张地毯': 'Next rug',
+  // platform builds only (rewarded ad)
+  '🎬 金币 ×2（+{c}）': '🎬 Double coins (+{c})',
+  '金币翻倍！+{c}': 'Coins doubled! +{c}'
 };
 
 ;
@@ -4788,6 +4791,7 @@ window.CarpetText = {
     Sim().measure(S);
     if (!force && S.clean < Sim().PASS) { updateDone(0); showHint(T('还差一点，要洗到 90% 才能收工')); return false; }
     S.finished = true; S.spots = null;
+    if (window.Plat) window.Plat.stop();
     S.finalClean = S.clean; S.finalStars = Math.max(1, starsFor(S.clean));
     S.ending = { t: 0, dur: 1.5, won: false };
     if (V.z > 1) goView(1, 0, 0, 0.25);            // step back to see the whole rug
@@ -4809,6 +4813,7 @@ window.CarpetText = {
   }
   function resumeLevel() {
     S.finished = false; S.result = false; S.ending = null; FX.wetFade = 1;
+    if (window.Plat) window.Plat.play();
     updateProgress(true);
   }
   // deeper and more thorough = worth more
@@ -4908,12 +4913,27 @@ window.CarpetText = {
         closeOverlay(ov); resumeLevel();
       });
     }
-    const btn = el('button', 'cw-btn', T('下一张地毯'), btns);
+    const btn = el('button', 'cw-btn', T('下一张地毯'), btns), Pl = window.Plat;
+    const go = () => { closeOverlay(ov); newLevel(); maybeIntro(); if (Pl) Pl.play(); };
     btn.addEventListener('click', () => {
       if (left) return;
       left = true;
-      aCall('tap'); pay(); closeOverlay(ov); newLevel(); maybeIntro();
+      aCall('tap'); pay();
+      if (Pl) Pl.next(go); else go();
     });
+    // 平台版：看完广告金币翻倍，每张地毯一次。网站版没有 Plat，不会出现
+    if (Pl && Pl.canReward) {
+      const dbl = el('button', 'cw-btn gray', T('🎬 金币 ×2（+{c}）', { c: coins }), btns);
+      dbl.addEventListener('click', () => {
+        if (left || dbl.disabled) return;
+        dbl.disabled = true;
+        Pl.reward('double_coins', () => {
+          pay(); save.coins += coins; store(); refreshHud(); aCall('coin');
+          btns.querySelectorAll('.gray').forEach(b => b.remove());   // 已经结算，不能再回去洗
+          el('p', null, T('金币翻倍！+{c}', { c: coins }), card);
+        }, () => { dbl.disabled = false; });
+      });
+    }
     ui.resultCanvas = cc;
     ui.resultOverlay = ov;
   }
@@ -5072,6 +5092,7 @@ window.CarpetText = {
     newLevel();
     setTool('spray');
     maybeIntro();
+    if (window.Plat) window.Plat.play();
     running = true;
     raf(loop);
   }
