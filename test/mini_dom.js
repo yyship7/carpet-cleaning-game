@@ -3,6 +3,7 @@
 //   const { createWindow } = require('./mini_dom');
 //   const win = createWindow({ width: 390, height: 844, dpr: 2, storage: {...} });   // installs itself on globalThis
 //   win.advance(ms)  -> runs due timers + one rAF batch on the virtual clock
+// media: ['pointer: fine'] makes matchMedia queries containing that text match (default: a phone, nothing matches).
 // The scripts run in this realm (vm.runInThisContext), which is far faster than a vm context.
 'use strict';
 const vm = require('vm');
@@ -26,7 +27,7 @@ const kebab = (s) => s.startsWith('--') ? s : s.replace(/[A-Z]/g, (c) => '-' + c
 class EventS {
   constructor(type, init) {
     this.type = type; this.bubbles = !!(init && init.bubbles); this.cancelable = !!(init && init.cancelable);
-    this.defaultPrevented = false; this.target = null; this.currentTarget = null; this.timeStamp = 0;
+    this.defaultPrevented = false; this.target = null; this.currentTarget = null; this.timeStamp = globalThis.performance ? performance.now() : 0;
     this._stop = false; this._stopNow = false;
   }
   preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
@@ -37,6 +38,7 @@ class MouseEventS extends EventS {
   constructor(type, init) {
     super(type, init); init = init || {};
     for (const k of ['clientX', 'clientY', 'button', 'buttons', 'detail']) this[k] = init[k] || 0;
+    for (const k of ['ctrlKey', 'shiftKey', 'altKey', 'metaKey']) this[k] = !!init[k];
     this.pageX = this.clientX; this.pageY = this.clientY; this.x = this.clientX; this.y = this.clientY;
   }
 }
@@ -48,6 +50,12 @@ class PointerEventS extends MouseEventS {
     this._co = init.coalesced || [];
   }
   getCoalescedEvents() { return this._co; }
+}
+class WheelEventS extends MouseEventS {
+  constructor(type, init) { super(type, init); init = init || {}; for (const k of ['deltaX', 'deltaY', 'deltaZ', 'deltaMode']) this[k] = init[k] || 0; }
+}
+class KeyboardEventS extends EventS {
+  constructor(type, init) { super(type, init); init = init || {}; this.key = init.key || ''; this.code = init.code || ''; this.repeat = !!init.repeat; for (const k of ['ctrlKey', 'shiftKey', 'altKey', 'metaKey']) this[k] = !!init[k]; }
 }
 class CustomEventS extends EventS { constructor(t, i) { super(t, i); this.detail = i && i.detail; } }
 
@@ -227,9 +235,17 @@ for (const p of ['disabled', 'hidden', 'checked']) Object.defineProperty(Element
 for (const p of ['type', 'title', 'value', 'href', 'src']) Object.defineProperty(Element.prototype, p, { get() { return this.getAttribute(p) || ''; }, set(v) { this.setAttribute(p, v); } });
 
 // canvas.muted = true skips the actual painting on that canvas (long simulated washes run much faster)
+// @napi-rs/canvas only records what is drawn and keeps a copy of every picture used, until the picture is used somewhere.
+// Using it once in a while makes it paint and forget, or a long test needs gigabytes.
+const COPIES = new Set(['drawImage', 'putImageData']), FLUSH_BYTES = 24e6;
+let sink = null;
+function flush(cv) { sink = sink || createCanvas(1, 1).getContext('2d'); sink.drawImage(cv, 0, 0); sink.getImageData(0, 0, 1, 1); }
+// a full clear makes everything recorded before it pointless: drop it instead of painting it (setting the width does that, and resets the pen)
+const PEN = ['fillStyle', 'strokeStyle', 'lineWidth', 'lineCap', 'lineJoin', 'font', 'textAlign', 'textBaseline', 'globalAlpha', 'globalCompositeOperation', 'imageSmoothingEnabled', 'imageSmoothingQuality'];
+function forget(cv, c) { const keep = PEN.map(k => c[k]); cv.width = cv.width; PEN.forEach((k, i) => { c[k] = keep[i]; }); }
 const PAINT = new Set(['fill', 'stroke', 'drawImage', 'fillRect', 'strokeRect', 'clearRect', 'fillText', 'strokeText']);
 class CanvasEl extends Element {
-  constructor() { super('canvas'); this._w = 300; this._h = 150; this._backing = null; this._ctx = null; }
+  constructor() { super('canvas'); this._w = 300; this._h = 150; this._backing = null; this._ctx = null; this._held = 0; this._depth = 0; }
   get width() { return this._w; } set width(v) { this._dim('_w', 'width', v); }
   get height() { return this._h; } set height(v) { this._dim('_h', 'height', v); }
   _dim(a, b, v) { v = Math.max(0, v | 0); this[a] = v; if (this._backing) this._backing[b] = Math.max(1, v); }
@@ -249,6 +265,12 @@ class CanvasEl extends Element {
             return tt[k](img instanceof CanvasEl ? backing(img) : img, ...a);
           } : v.bind(tt);
           if (PAINT.has(k)) { const g = f; f = (...a) => el.muted ? undefined : g(...a); }
+          if (COPIES.has(k)) { const g = f; f = (...a) => { const v = g(...a); if (!el.muted && (el._held += (a[0].width * a[0].height || 0) * 4) > FLUSH_BYTES) { el._held = 0; flush(el._backing); } return v; }; }
+          if (k === 'save' || k === 'restore') { const g = f; f = () => { el._depth = Math.max(0, el._depth + (k === 'save' ? 1 : -1)); return g(); }; }
+          if (k === 'clearRect') { const g = f; f = (x, y, w, h) => {
+            const m = tt.getTransform();
+            if (!el.muted && el._held > FLUSH_BYTES / 4 && !el._depth && !x && !y && w >= el._w && h >= el._h && m.a === 1 && m.d === 1 && !m.b && !m.c && !m.e && !m.f) { el._held = 0; forget(el._backing, tt); } else g(x, y, w, h);
+          }; }
           fns.set(k, f);
         }
         return f;
@@ -372,7 +394,7 @@ class Storage {
 // Installs a fresh window/document on globalThis (window === globalThis). Calling it again gives a clean page:
 // old listeners, timers and animation frames are gone, so a second game can be started (e.g. with an old save).
 function createWindow(opt) {
-  opt = Object.assign({ width: 390, height: 844, dpr: 2, storage: null, clock: 'virtual', html: '<div id="app"></div>', onError: null }, opt || {});
+  opt = Object.assign({ width: 390, height: 844, dpr: 2, storage: null, clock: 'virtual', media: [], html: '<div id="app"></div>', onError: null }, opt || {});
   const G = globalThis, def = (k, v) => Object.defineProperty(G, k, { value: v, configurable: true, writable: true, enumerable: true });
   const c = { now: 0, id: 1, timers: new Map(), raf: [] };
   state.win = G; state.onError = opt.onError || ((e) => { throw e; });
@@ -385,9 +407,9 @@ function createWindow(opt) {
   def('navigator', { userAgent: 'mini_dom', language: 'zh-CN', languages: ['zh-CN'], maxTouchPoints: 5, vibrations: 0, vibrate() { this.vibrations++; return true; } });
   def('localStorage', new Storage(opt.storage)); def('sessionStorage', new Storage());
   def('location', { href: 'https://localhost/', protocol: 'https:', host: 'localhost', search: '', hash: '' });
-  def('Event', EventS); def('MouseEvent', MouseEventS); def('PointerEvent', PointerEventS); def('CustomEvent', CustomEventS);
+  def('Event', EventS); def('MouseEvent', MouseEventS); def('PointerEvent', PointerEventS); def('CustomEvent', CustomEventS); def('WheelEvent', WheelEventS); def('KeyboardEvent', KeyboardEventS);
   def('Node', Node); def('Element', Element); def('HTMLElement', Element); def('HTMLCanvasElement', CanvasEl);
-  def('matchMedia', (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  def('matchMedia', (q) => ({ matches: opt.media.some(m => q.includes(m)),   /* media: ['pointer: fine', ...] = a computer with a mouse */ media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   def('getComputedStyle', (e) => e.style);
   def('requestAnimationFrame', (f) => { const id = c.id++; c.raf.push({ id, f }); return id; });
   def('cancelAnimationFrame', (id) => { c.raf = c.raf.filter(r => r.id !== id); });

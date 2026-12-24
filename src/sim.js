@@ -44,6 +44,7 @@
   // Learning curve: one new idea at a time, each given a few carpets to sink in.
   //   1-2  spray, brush, squeegee in any order works, one round is enough
   //   3    the pile has to be wet before the foam cleans        4    foam has to be rinsed before the squeegee
+  //   5    hidden specks to find by zooming in (only for the stars, never for the 90 % pass)
   //   6    oil                                                  8    dried mud
   // From 7 on every fourth carpet is a breather, so effort rises in waves instead of a straight climb.
   function params(level) {
@@ -57,7 +58,9 @@
       dryHelp: L < 3 ? 1 : 0,                                // 1 = foam cleans even where the pile is not soaked
       rinseHelp: L < 4 ? 1 : 0,                              // 1 = the squeegee takes scrubbed dirt without rinsing first
       oil: L < 6 || rest ? 0 : Math.min(0.55, 0.25 + 0.025 * (L - 6)),   // share of stains that are oil
-      crust: L < 8 || rest ? 0 : Math.min(9, 2 + Math.floor((L - 8) / 3)) // number of dried mud lumps
+      crust: L < 8 || rest ? 0 : Math.min(9, 2 + Math.floor((L - 8) / 3)), // number of dried mud lumps
+      hidden: L < 5 ? 0 : L < 6 ? 1 : rest ? 2 : Math.min(6, 2 + Math.floor((L - 5) / 3)),   // hidden specks
+      sneak: clamp((L - 5) / 20, 0, 1)                       // how well they blend in: 0 easy .. 1 hard
     };
   }
   // tool sizes in css px for the bought upgrades; the only place they are defined
@@ -85,7 +88,8 @@
       out: { water: 0, dirt: 0 }, stroke: { water: 0, dirt: 0 }, edge: [], ev: {},
       tools: { sprayR: 9.5, sprayPow: 1, brushR: 12, brushPow: 1, bladeHalf: 22 },
       blade: { x: gw / 2, y: 0, nx: 0, ny: 1, half: 22, K: 0, wl: null, dl: null, tmp: null, strokeId: 0, active: false },
-      rub: { x: 0, y: 0, b: 0 }, phase: 0
+      rub: { x: 0, y: 0, b: 0 }, phase: 0,
+      wash: 0, hid: [], hidNew: []
     };
     const rnd = mulberry((o.seed ^ 0x51f15e) >>> 0);
     const d = o.dirt || {}, g = d.grime && d.grime.length === n ? d.grime : null, st = d.stain && d.stain.length === n ? d.stain : null;
@@ -100,6 +104,7 @@
     }
     if (p.oil > 0) pickOil(s, p, rnd);
     if (p.crust > 0) addCrust(s, p, rnd);
+    placeHidden(s, p, o.detail && o.detail.length === n ? o.detail : null);
     for (const k of ['surf', 'deep', 'stain', 'crust']) s[k + '0'] = s[k].slice();
     if (d.tint && d.tint.length >= 3) s.tint = [d.tint[0], d.tint[1], d.tint[2]];
     const c = s.tint;
@@ -151,6 +156,22 @@
         const e = Math.hypot(dx, dy) / (r * (1 + 0.16 * Math.sin(3 * a + a1) + 0.09 * Math.sin(5 * a + a2)));
         if (e < 1) crust[y * gw + x] = Math.max(crust[y * gw + x], Math.min(1, (1 - e) * 3.2) * (0.86 + 0.14 * s.nz[y * gw + x]));
       }
+    }
+  }
+  // Hidden specks: tiny stains deep in the pile. Washing never removes them; the fine brush (zoomed in) does.
+  // Later levels put them where the pattern is busy (o.detail, 0..1 per cell) and make them smaller.
+  function placeHidden(s, p, detail) {
+    const { gw, gh, mask } = s, rnd = mulberry((s.seed ^ 0x7e57ed) >>> 0), cand = [], u = gw / 175;
+    for (let k = 0; k < 500; k++) {
+      const x = gw * (0.07 + 0.86 * rnd()), y = gh * (0.05 + 0.90 * rnd()), i = (y | 0) * gw + (x | 0);
+      if (mask[i] < 1) continue;
+      cand.push({ x, y, score: rnd() + (detail ? detail[i] * 3 * p.sneak : 0) });
+    }
+    cand.sort((a, b) => b.score - a.score);
+    for (let gap = gw * 0.3; s.hid.length < p.hidden && gap > 1; gap *= 0.7) for (const c of cand) {
+      if (s.hid.length >= p.hidden) break;
+      if (s.hid.some(h => Math.hypot(h.x - c.x, h.y - c.y) < gap)) continue;
+      s.hid.push({ x: c.x, y: c.y, r: lerp(2.3, 1.6, p.sneak) * u * (0.9 + 0.2 * rnd()), rot: rnd() * 6.28, seed: rnd() * 1e6 | 0, p: 0, dwell: 0, found: false });
     }
   }
   function setTools(s, t) {
@@ -300,7 +321,7 @@
           crust[i] = 0;
         }
         const wet = help || soak[i] >= LATHER ? 1 : Math.pow(soak[i] / LATHER, 3) * 0.12;
-        if (wet < 1) C.dry++;
+        if (wet < 1 && s.surf[i] + s.deep[i] + s.stain[i] > 0.12) C.dry++;
         foam[i] = Math.min(1, foam[i] + e * T.foam * w * (0.6 + 0.4 * wet) * (0.6 + 0.8 * nz[i]));
         const lather = wet * Math.min(1, 0.15 + foam[i] * 1.7);
         const lo = loose[i], room = lo < 0.6 ? 1 : lo < 1 ? (1 - lo) / 0.4 : 0;  // dirty foam cleans worse, full foam not at all
@@ -318,6 +339,44 @@
       }
     }
     mark(s, y0, y1);
+  }
+
+  // Fine brush, used while zoomed in: rubbing back and forth right on a speck lifts it out (about a second).
+  function pick(s, pts, R) {
+    let on = null;
+    for (const h of s.hid) {
+      if (h.found) continue;
+      const reach = h.r + R * 0.6;
+      for (let k = 1; k < pts.length; k++) {
+        const [ax, ay] = pts[k - 1], [bx, by] = pts[k], d = Math.hypot(bx - ax, by - ay);
+        if (Math.hypot((ax + bx) / 2 - h.x, (ay + by) / 2 - h.y) < reach) { h.p = Math.min(1, h.p + d / 34); on = h; }
+      }
+      if (h.p >= 1) { h.found = true; s.hidNew.push({ x: h.x, y: h.y, r: h.r }); }
+    }
+    return on;
+  }
+  // Rubbing a speck without zooming in does nothing; after a while takeHint says why.
+  function pickTooBig(s, x, y, dt) {
+    if (s.wash < PASS) return;
+    for (const h of s.hid) {
+      if (h.found) continue;
+      h.dwell = Math.hypot(x - h.x, y - h.y) < h.r + 5 ? h.dwell + dt : Math.max(0, h.dwell - dt * 0.5);
+      if (h.dwell > 0.8) { h.dwell = 0; s.ev.tooSmall = 99; }
+    }
+  }
+  function takeHidden(s) { const r = s.hidNew; s.hidNew = []; return r; }
+  function hiddenLeft(s) { let n = 0; for (const h of s.hid) if (!h.found) n++; return n; }
+  // a circle that contains one unfound speck, never centred on it
+  function hintHidden(s) {
+    const h = s.hid.find(q => !q.found);
+    if (!h) return null;
+    const a0 = (h.seed % 628) / 100, u = s.gw / 175, r = 26 * u;
+    let best = null, bd = -1;
+    for (let k = 0; k < 8 && bd < 11 * u; k++) {     // near an edge, turn until the ring fits without sliding onto the speck
+      const a = a0 + k * 0.785, x = clamp(h.x + Math.cos(a) * 14 * u, r * 0.5, s.gw - r * 0.5), y = clamp(h.y + Math.sin(a) * 14 * u, r * 0.5, s.gh - r * 0.5), d = Math.hypot(x - h.x, y - h.y);
+      if (d > bd) { bd = d; best = { x, y, r }; }
+    }
+    return best;
   }
 
   // ------------------------------------------------------------------ squeegee: takes water (and what the water carries) away
@@ -485,7 +544,14 @@
       }
     }
     s.total = tot; s.foamSum = fs; s.waterSum = ws;
-    s.clean = clamp(1 - tot / s.total0, 0, 1);
+    s.wash = clamp(1 - tot / s.total0, 0, 1);
+    s.clean = s.wash;
+    if (s.hid.length) {
+      // with specks to find, the last washing strokes count for more (97 % washed = spotless) and the stars wait for the specks
+      const w = s.wash <= PASS ? s.wash : Math.min(1, PASS + (s.wash - PASS) * 0.1 / 0.07);
+      const f = 1 - hiddenLeft(s) / s.hid.length;
+      s.clean = Math.min(w, f >= 1 ? 1 : f >= 0.5 ? 0.955 + 0.06 * (f - 0.5) : 0.94 + 0.018 * f);   // half of them for two stars, all for three
+    }
     s.stars = s.clean >= STAR3 ? 3 : s.clean >= STAR2 ? 2 : s.clean >= PASS ? 1 : 0;
     return s.clean;
   }
@@ -521,6 +587,7 @@
 
   root.CarpetSim = {
     PASS, STAR2, STAR3, params, toolSizes, create, setTools, spray, brush, bladeBegin, bladeMove, bladeEnd, slotPos,
-    tick, measure, visible, takeSections, takeEdge, takeHint, hotspots
+    tick, measure, visible, takeSections, takeEdge, takeHint, hotspots,
+    pick, pickTooBig, takeHidden, hiddenLeft, hintHidden
   };
 })(typeof window !== 'undefined' ? window : globalThis);

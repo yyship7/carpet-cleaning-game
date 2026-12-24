@@ -45,6 +45,16 @@ window.CarpetText = {
   '有油渍：打上泡沫泡一会儿，再来回搓': 'Oil stains: cover in foam, wait a bit, then scrub',
   '有干泥块：先用喷枪冲湿，再搓开': 'Dried mud: wet it with the sprayer, then scrub',
   '金币够升级工具了，升级后洗得更省力': 'You can afford an upgrade now',
+  // hidden specks
+  '这点污渍太小，放大了再搓': 'Tiny stain! Zoom in, then scrub it',
+  '想拿三星？双指放大，找出藏着的小污渍': 'Want 3 stars? Pinch to zoom and find the hidden stains',
+  '想拿三星？滚轮放大，找出藏着的小污渍': 'Want 3 stars? Scroll to zoom and find the hidden stains',
+  '找到一处！还剩 {n} 处': 'Found one! {n} to go',
+  '全找到了！': 'Found them all!',
+  '藏渍 {a}/{b}': 'Hidden {a}/{b}',
+  '这张的提示用完了': 'No hints left on this rug',
+  '还有 {n} 处藏渍没找到，放大看看': 'Hidden stains left: {n}. Zoom in to find them',
+  '放大': 'Zoom',
   // buttons and counters
   '第 {n} 张': 'Rug {n}',
   '静音': 'Mute',

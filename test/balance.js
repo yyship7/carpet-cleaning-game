@@ -167,6 +167,16 @@ class Bot {
     }
   }
   spots(max) { return this.Sim.hotspots(this.s, max); }
+  // zoom in, look around (5 s per speck: a guess, a person may need more), rub it out with the fine brush
+  hunt() {
+    this.washed = this.t;
+    for (const h of this.s.hid) if (!h.found && !this.over) { this.wait(5); this.pickAt(h); }
+    this.look();
+  }
+  pickAt(h) {
+    this.take('brush'); let x = h.x - 3;
+    for (let k = 0; k < 180 && !h.found; k++) { const q = h.x + 3 * Math.sin(k / 5); this.Sim.pick(this.s, [[x, h.y], [q, h.y]], 4); x = q; this.frame('brush'); }
+  }
 }
 
 // ------------------------------------------------------------------ strategies
@@ -178,12 +188,13 @@ const strategies = {
   5(b) { b.beginRound(); b.sprayAll(); b.brushAll(2); b.sprayAll(); b.squeegeeAll(); b.endRound(); },
   6(b) {
     strategies[5](b);
-    const mem = {}; let last = b.s.clean, same = 0;
-    while (!b.over && b.look() < 0.99) {
+    const mem = {}; let last = b.s.wash, same = 0;
+    while (!b.over && (b.look(), b.s.wash) < (b.s.hid.length ? 0.97 : 0.99)) {
       strategies.round(b, mem);
-      same = b.s.clean - last < 0.002 ? same + 1 : 0; last = b.s.clean; mem.stuck = same > 0;
+      same = b.s.wash - last < 0.002 ? same + 1 : 0; last = b.s.wash; mem.stuck = same > 0;
       if (same > 8) break;                          // a real player would give up here
     }
+    b.hunt();
   },
   // one later round, only where it still looks dirty
   round(b, mem) {
@@ -215,7 +226,7 @@ function run(job) {
   for (i = 0; i < GW * GH; i++) { left.surf += s.surf[i]; left.deep += s.deep[i]; left.stain += s.stain[i]; left.crust += s.crust[i]; left.loose += s.loose[i]; left.water += s.water[i] * s.waterDirt[i]; }
   for (const k in left) left[k] = +(left[k] / (GW * GH)).toFixed(4);
   return Object.assign({}, job, { name: NAMES[job.strat], start: b.c0, clean: s.clean, best: b.best, sec: b.t, pass: s.clean >= 0.9, rounds: b.rounds,
-    t90: b.at[0.9] || null, t95: b.at[0.95] || null, t99: b.at[0.99] || null, log: b.log, hints: b.hints, use: b.use, left, wall: Date.now() - w0,
+    t90: b.at[0.9] || null, t95: b.at[0.95] || null, t99: b.at[0.99] || null, hid: s.hid.length, washed: b.washed || null, log: b.log, hints: b.hints, use: b.use, left, wall: Date.now() - w0,
     bad: [s.clean, b.t].some(v => !Number.isFinite(v)) || !Object.values(left).every(Number.isFinite) });
 }
 
@@ -238,6 +249,7 @@ async function main() {
   for (const r of res) {
     check(!r.bad, `${id(r)}: NaN/Infinity in the sim state`);
     if (r.strat === 1 || (r.strat <= 4 && r.level >= 4)) check(r.best < 0.9, `${id(r)}: 偷懒也能到 ${(r.best * 100).toFixed(1)}% (应 <90%)`);
+    if (r.hid && r.strat <= 5) check(r.best <= 0.9401, `${id(r)}: 没找藏渍也超过 94% (${(r.best * 100).toFixed(1)}%)`);
     if (r.strat === 6 && !r.fixed) {
       check(r.t95, `${id(r)}: 到不了 95%，停在 ${(r.clean * 100).toFixed(1)}%`); check(r.t99, `${id(r)}: 到不了 99%，停在 ${(r.clean * 100).toFixed(1)}%`);
       if (r.level === 1) check(r.t90 >= 15 && r.t90 <= 35, `${id(r)}: 到 90% 用 ${r.t90 && r.t90.toFixed(0)}s (应 15–35s)`);

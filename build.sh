@@ -12,8 +12,8 @@ const page=(names,out,head)=>{
   console.log(out,html.length,"bytes");
 };
 const desc="A relaxing rug cleaning game for your phone. Soak it, scrub up the foam, rinse, then squeegee the dirty water away and watch the pattern come back.";
-page(["patterns","audio","sim","game"],"dist/index.html",h=>h);
-page(["patterns","audio","sim","en","game"],"dist/en/index.html",h=>h
+page(["patterns","audio","sim","close","game"],"dist/index.html",h=>h);
+page(["patterns","audio","sim","close","en","game"],"dist/en/index.html",h=>h
   .replace("lang=\"zh-CN\"","lang=\"en\"")
   .replace(/<title>.*<\/title>/,"<title>Rug Wash</title>")
   .replace(/<meta name="claude:search"[^>]*>/,"<meta name=\"description\" content=\""+desc+"\">\n<meta property=\"og:title\" content=\"Rug Wash\">\n<meta property=\"og:description\" content=\""+desc+"\">")

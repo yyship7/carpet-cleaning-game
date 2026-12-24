@@ -38,9 +38,14 @@
     deepUnder: [T('底下还有一层脏，要用刷子搓'), 'brush'],
     dirtyWater: [T('水已经黑了，先用刮板刮走'), 'squeegee'],
     crust: [T('干泥块太硬，先用喷枪冲湿再搓'), 'spray'],
-    oilWait: [T('油渍先让泡沫泡一会儿，再来回搓'), '']
+    oilWait: [T('油渍先让泡沫泡一会儿，再来回搓'), ''],
+    tooSmall: [T('这点污渍太小，放大了再搓'), 'zoom']
   };
   const RESULT_TITLE = [T('洗好了，还留了点脏'), T('洗得很干净！'), T('一尘不染！')];
+  const MAX_ZOOM = 4, BTN_ZOOM = 2.5;
+  const FINE_ZOOM = 1.8, FINE_R = 20;              // from this zoom on the brush is a small detailing brush (radius in css px)
+  const TAP_MS = 0.07, TAP_PX = 8;                 // a finger waits this long / moves this far before it washes: it may be half of a pinch
+  const FIND_AFTER = 0.9;                          // from here on 找脏处 costs a use
   const STRIP_H = 46;                              // css px between carpet and tool bar (bucket, finish, find)
 
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -123,6 +128,7 @@
 .cw-dot.show{display:block}
 .cw-tool.need{animation:cwNeed .8s ease-in-out infinite}
 .cw-strip{position:absolute;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 106px);height:40px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:6px;z-index:6;pointer-events:none}
+.cw-right{justify-self:end;display:flex;align-items:center;gap:6px}
 .cw-bucket{justify-self:start;display:flex;align-items:center;gap:4px;font-size:12px;font-weight:800;color:#2d6a74;line-height:1.15;white-space:nowrap}
 .cw-bucket canvas{width:36px;height:38px;display:block}
 .cw-bucket small{display:block;font-size:10px;font-weight:700;color:#6c9aa0}
@@ -130,9 +136,25 @@
 .cw-done i{font-style:normal;color:#ffe27a;letter-spacing:1px}
 .cw-done.show{opacity:1;transform:scale(1);pointer-events:auto}
 .cw-done.show.best{animation:cwBob 1.4s ease-in-out infinite}
-.cw-find{justify-self:end;opacity:0;pointer-events:none;transition:opacity .25s;height:32px;border:none;border-radius:16px;padding:0 12px 0 8px;background:rgba(255,255,255,.96);box-shadow:0 2px 10px rgba(40,120,130,.18);font-size:13px;font-weight:800;color:#2d6a74;display:flex;align-items:center;gap:4px;white-space:nowrap;font-family:inherit}
+.cw-find,.cw-zoom{position:relative;border:none;background:rgba(255,255,255,.96);box-shadow:0 2px 10px rgba(40,120,130,.18);font-weight:800;color:#2d6a74;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;white-space:nowrap;font-family:inherit;line-height:1.1}
+.cw-find{opacity:0;pointer-events:none;transition:opacity .25s;height:40px;min-width:46px;border-radius:14px;padding:0 5px;font-size:11px;gap:1px}
 .cw-find svg{width:18px;height:18px}
 .cw-find.show{opacity:1;pointer-events:auto}
+.cw-find b{position:absolute;right:-4px;top:-5px;min-width:17px;height:17px;border-radius:9px;background:#ff9a5a;color:#fff;font-size:11px;line-height:17px;text-align:center;box-shadow:0 0 0 2px #fff;display:none}
+.cw-find.count b{display:block}
+.cw-find.empty{color:#9db4b7;background:#edf3f3}
+.cw-find.empty svg{filter:grayscale(1);opacity:.5}
+.cw-find.empty b{background:#a9bcbf}
+.cw-zoom{width:38px;height:38px;border-radius:50%;pointer-events:auto;font-size:11px}
+.cw-zoom svg{width:23px;height:23px}
+.cw-zoom i{display:block;width:10px;height:2.4px;border-radius:2px;background:#ffa04d;margin-bottom:3px}
+.cw-zoom.in{box-shadow:0 0 0 2.5px #45c9c6,0 2px 10px rgba(40,120,130,.18)}
+.cw-zoom.need{animation:cwNeed .8s ease-in-out infinite}
+.cw-hid{position:absolute;left:50%;top:calc(env(safe-area-inset-top,0px) + 47px);transform:translateX(-50%);height:19px;padding:0 10px;border-radius:10px;background:#2d8f9c;color:#fff;font-size:12px;line-height:19px;font-weight:800;white-space:nowrap;box-shadow:0 0 0 2px rgba(255,255,255,.9),0 2px 8px rgba(40,120,130,.25);opacity:0;transition:opacity .25s,background .25s;pointer-events:none;z-index:6}
+.cw-hid.show{opacity:1}
+.cw-hid.all{background:#28a684}
+.cw-hunt .cw-hint{top:calc(env(safe-area-inset-top,0px) + 72px)}
+@media (max-width:350px){.cw-bucket{gap:3px}.cw-bucket canvas{width:30px;height:32px}.cw-done{font-size:14px;padding:0 11px}}
 .cw-hint{position:absolute;left:50%;top:calc(env(safe-area-inset-top,0px) + 56px);transform:translate(-50%,-8px);background:rgba(255,255,255,.97);padding:8px 16px;border-radius:16px;opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;font-size:14px;line-height:1.4;font-weight:800;width:max-content;max-width:88vw;text-align:center;box-shadow:0 4px 14px rgba(40,120,130,.18);z-index:7;color:#2a7480}
 .cw-hint.show{opacity:1;transform:translate(-50%,0)}
 .cw-float{position:absolute;pointer-events:none;font-weight:900;font-size:22px;color:#fff;white-space:nowrap;text-shadow:0 2px 0 #29a9b3,0 0 14px rgba(40,190,200,.55);animation:cwFloat 1.4s ease-out forwards;z-index:8}
@@ -189,6 +211,7 @@
     find: '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.2" fill="#e4f7fa" stroke="#3cc0d4" stroke-width="2.4"/><path d="M15.3 15.3l5 5" stroke="#ffb86b" stroke-width="3.4" stroke-linecap="round"/></svg>',
     oil: '<svg viewBox="0 0 48 48"><path d="M10 27c-3-8 4-14 12-13 5-6 17-3 17 6 5 6 1 15-8 15-7 5-19 1-21-8z" fill="#8d7746"/><path d="M15 23c1-4 5-6 9-5" stroke="#f3e6b8" stroke-width="3" stroke-linecap="round" fill="none"/><circle cx="33" cy="27" r="3" fill="#f6f1dc" opacity=".8"/><circle cx="27" cy="31" r="2" fill="#f6f1dc" opacity=".7"/></svg>',
     crust: '<svg viewBox="0 0 48 48"><path d="M8 26l6-11 13-4 12 7 2 12-9 9-15 1z" fill="#8f7f63"/><path d="M8 24l6-11 13-4 12 7 2 11-9 9-15 1z" fill="#c9b894"/><path d="M14 13l13-4 12 7" stroke="#efe4c8" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M22 10l2 11-8 6M24 21l10 3 5-6M34 24l-2 11" stroke="#7d6e54" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    zoom: '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7" fill="#fff6ea" stroke="#ffa04d" stroke-width="2.2"/><path d="M15.8 15.8l4.6 4.6" stroke="#ffa04d" stroke-width="3.2" stroke-linecap="round"/><path d="M10.5 7.4v6.2M7.4 10.5h6.2" stroke="#2d6a74" stroke-width="2" stroke-linecap="round"/></svg>',
     star: (f) => `<svg viewBox="0 0 48 48"><path d="M24 4l6 12.6 13.8 1.8-10.1 9.6 2.6 13.7L24 35l-12.3 6.7 2.6-13.7L4.2 18.4 18 16.6z" fill="${f ? '#ffcf4a' : '#e3eff0'}" stroke="${f ? '#f0a92a' : '#cfe0e2'}" stroke-width="2.4" stroke-linejoin="round"/>${f ? '<path d="M17 18l5-1" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".7"/>' : ''}</svg>`
   };
 
@@ -290,7 +313,10 @@
   // ------------------------------------------------------------------ module state
   let root, cv, ctx, ui = {};
   let dpr = 1;
+  // L = where the carpet is drawn right now (zoomed), BASE = the same at 1x, VP = the part of the screen the carpet may use
   const L = { W: 360, H: 640, cx: 0, cy: 0, cw: 300, ch: 500, sx: 1, sy: 1, aspect: 0.6 };
+  const BASE = { cx: 0, cy: 0, cw: 300, ch: 500 }, VP = { x0: 0, y0: 56, x1: 360, y1: 490 };
+  const V = { z: 1, anim: null, stale: false };    // zoom; its pan is L.cx/L.cy
   let S = null;                 // CarpetSim state + game-only fields (see newLevel)
   let carpetCanvas = null;      // clean carpet, device px
   let filmC, filmX, filmImg, wetC, wetX, wetImg, fmC, fmX, fmImg, fdC, fdX, fdImg;
@@ -301,15 +327,21 @@
   let lastTs = 0, frameNo = 0, running = false;
   const particles = [];
   const P = { id: null, down: false, x: 0, y: 0, path: [], lastX: 0, lastY: 0, speed: 0 };
+  // fingers: idle | wait (first finger, may become a pinch) | wash | pinch | pan (mouse) | dead (nothing until all fingers are up)
+  const F = { mode: 'idle', pts: new Map(), wait: null, space: false, hover: null, last: null };
   const FX = { sprayLoad: 0, scrubAmt: 0, lather: 0, sqSpeed: 0, sqWet: 0, sqDirt: 0, lastVib: 0, lastPop: 0, lastCrack: -9, brushRot: 0, wetFade: 1 };
 
   // ------------------------------------------------------------------ tool sizes (css px)
+  // zoomed in, tools grow on screen with sqrt(zoom), so they cover less carpet and work finer
   const sizes = () => Sim().toolSizes(save.up);
-  const sqHalfCss = () => sizes().blade;
-  const sprayRCss = () => sizes().spray;
-  const brushRCss = () => sizes().brush;
+  const zk = () => Math.sqrt(V.z);
+  const fine = () => V.z >= FINE_ZOOM;
+  const sqHalfCss = () => sizes().blade * zk();
+  const sprayRCss = () => sizes().spray * zk();
+  const brushRCss = () => fine() ? FINE_R : sizes().brush * zk();
   function applyTools() {
     if (!S) return;
+    V.stale = false;
     const k = 2 / (L.sx + L.sy);                  // css px -> cells
     Sim().setTools(S, {
       sprayR: sprayRCss() * k, sprayPow: sizes().sprayPow,
@@ -382,8 +414,14 @@
     ui.bucketText = el('div', null, '', ui.bucket);
     ui.done = el('button', 'cw-done', T('收工'), strip);
     ui.done.addEventListener('click', () => { if (!ui.done.classList.contains('show')) return; aCall('tap'); finishLevel(false); });
-    ui.find = el('button', 'cw-find', ICON.find + '<span>' + T('找脏处') + '</span>', strip);
+    const right = el('div', 'cw-right', null, strip);
+    ui.find = el('button', 'cw-find', ICON.find + '<span>' + T('找脏处') + '</span><b></b>', right);
+    ui.findNum = ui.find.lastChild;
     ui.find.addEventListener('click', () => { if (!ui.find.classList.contains('show')) return; aCall('tap'); findDirt(); });
+    ui.zoom = el('button', 'cw-zoom', ICON.zoom, right);
+    ui.zoom.setAttribute('aria-label', T('放大'));
+    ui.zoom.addEventListener('click', () => { aCall('tap'); toggleZoom(); });
+    ui.hid = el('div', 'cw-hid', '', wrap);
     ui.hint = el('div', 'cw-hint', '', wrap);
 
     cv.addEventListener('pointerdown', onDown);
@@ -392,12 +430,22 @@
     cv.addEventListener('pointercancel', onUp);
     cv.addEventListener('lostpointercapture', onUp);
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
+    cv.addEventListener('wheel', onWheel, { passive: false });
+    let gz = 1;                                    // trackpad pinch in desktop Safari
+    cv.addEventListener('gesturestart', (e) => { e.preventDefault(); gz = V.z; });
+    cv.addEventListener('gesturechange', (e) => { e.preventDefault(); if (S && !S.finished && F.mode === 'idle') { const p = localPt(e); zoomAt(gz * e.scale, p[0], p[1], 0); } });
+    for (const n of ['touchend', 'touchcancel']) window.addEventListener(n, (e) => { if (e.touches && !e.touches.length) forgetFingers(); });
+    window.addEventListener('blur', () => { F.space = false; forgetFingers(); });
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', (e) => { if (e.key === ' ') { F.space = false; cv.style.cursor = ''; } });
+    // a button clicked with the mouse must not keep the focus, or Space would press it again instead of panning
+    wrap.addEventListener('click', (e) => { const b = document.activeElement; if (e.detail && b && b !== document.body && b.blur) b.blur(); });
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
   }
   function setTool(id) {
     if (!ui.tools || !ui.tools[id]) return;
-    if (P.id !== null) endStroke();
+    dropInput();
     tool = id;
     for (const k in ui.tools) ui.tools[k].classList.toggle('on', k === id);
   }
@@ -441,15 +489,82 @@
     const topY = (tb.bottom > 0 ? tb.bottom : 54) + 6;
     const barY = bb.top > 0 && bb.top < H ? bb.top : H - 104;
     ui.strip.style.bottom = Math.round(H - barY) + 'px';
+    VP.x0 = 0; VP.x1 = W; VP.y0 = topY; VP.y1 = barY - STRIP_H;
     return { W, H, topY, botY: barY - STRIP_H };
   }
   function fitCarpet(m) {
     const availW = m.W - 20, availH = Math.max(120, m.botY - m.topY);
     let cw = availW, ch = cw / L.aspect;
     if (ch > availH) { ch = availH; cw = ch * L.aspect; }
-    L.cw = Math.round(cw); L.ch = Math.round(ch);
-    L.cx = Math.round((m.W - L.cw) / 2); L.cy = Math.round(m.topY + (availH - L.ch) / 2);
+    BASE.cw = Math.round(cw); BASE.ch = Math.round(ch);
+    BASE.cx = Math.round((m.W - BASE.cw) / 2); BASE.cy = Math.round(m.topY + (availH - BASE.ch) / 2);
+    resetView();
+  }
+
+  // ------------------------------------------------------------------ zoom and pan
+  function resetView() { V.anim = null; setView(1, BASE.cx, BASE.cy); }
+  // pan limits: a zoomed carpet may be pulled in from its edge by about a third of the screen
+  function clampPan(z, x, y) {
+    const lim = (v, len, a, b) => {
+      const m = (b - a) * 0.35 * Math.min(1, (z - 1) * 2);
+      return clamp(v, Math.min(b - m - len, a), Math.max(a + m, b - len));
+    };
+    return z <= 1 ? [BASE.cx, BASE.cy] : [lim(x, BASE.cw * z, VP.x0, VP.x1), lim(y, BASE.ch * z, VP.y0, VP.y1)];
+  }
+  function setView(z, x, y) {
+    z = clamp(z, 1, MAX_ZOOM);
+    const c = clampPan(z, x, y), ox = L.cx, oy = L.cy, k = BASE.cw * z / L.cw;
+    V.z = z; L.cx = c[0]; L.cy = c[1]; L.cw = BASE.cw * z; L.ch = BASE.ch * z;
     if (S) { L.sx = L.cw / S.gw; L.sy = L.ch / S.gh; }
+    for (const p of particles) { p.x = L.cx + (p.x - ox) * k; p.y = L.cy + (p.y - oy) * k; }   // drops and sparkles stay on their spot
+    V.stale = true;                                // tools are re-measured when the next stroke starts
+  }
+  // zoom by keeping the carpet point under screen point (px, py) where it is
+  function zoomAt(z, px, py, secs) {
+    z = clamp(z, 1, MAX_ZOOM);
+    const from = V.anim || { z1: V.z, x1: L.cx, y1: L.cy }, k = z / from.z1;
+    goView(z, px - (px - from.x1) * k, py - (py - from.y1) * k, secs);
+  }
+  // zoom so that a cell comes to the middle of the play area
+  function centreOn(z, gx, gy, secs) {
+    z = clamp(z, 1, MAX_ZOOM);
+    goView(z, (VP.x0 + VP.x1) / 2 - gx / S.gw * BASE.cw * z, (VP.y0 + VP.y1) / 2 - gy / S.gh * BASE.ch * z, secs);
+  }
+  function goView(z, x, y, secs) {
+    const c = clampPan(z, x, y);
+    if (!secs) { V.anim = null; setView(z, c[0], c[1]); return; }
+    V.anim = { t: 0, dur: secs, z0: V.z, x0: L.cx, y0: L.cy, z1: z, x1: c[0], y1: c[1] };
+  }
+  function stepView(dt) {
+    const a = V.anim;
+    if (a) {
+      a.t += dt;
+      const p = clamp(a.t / a.dur, 0, 1), e = 1 - Math.pow(1 - p, 3), z = a.z0 * Math.pow(a.z1 / a.z0, e);
+      const u = Math.abs(a.z1 - a.z0) > 1e-4 ? (z - a.z0) / (a.z1 - a.z0) : e;    // position follows the scale: no sideways drift
+      if (p >= 1) V.anim = null;
+      setView(p >= 1 ? a.z1 : z, lerp(a.x0, a.x1, u), lerp(a.y0, a.y1, u));
+    }
+    updateZoomBtn();
+  }
+  function updateZoomBtn() {
+    const z = V.anim ? V.anim.z1 : V.z, t = z > 1.04 ? '<i></i>' + (Math.round(z * 10) / 10) + '×' : '';
+    if (ui.zoomTxt === t) return;
+    ui.zoomTxt = t;
+    ui.zoom.innerHTML = t || ICON.zoom;
+    ui.zoom.classList.toggle('in', !!t);
+    if (t) ui.zoom.classList.remove('need');
+  }
+  function toggleZoom() {
+    if (!S || S.finished || overlayOpen) return;
+    dropInput();
+    const p = F.last || [S.gw / 2, S.gh / 2];
+    centreOn((V.anim ? V.anim.z1 : V.z) > 1.04 ? 1 : BTN_ZOOM, p[0], p[1], 0.24);
+  }
+  let zoomNudge = 0;
+  function nudgeZoom(ms) {
+    if (V.z > 1.04) return;
+    ui.zoom.classList.add('need');
+    clearTimeout(zoomNudge); zoomNudge = setTimeout(() => ui.zoom.classList.remove('need'), ms);
   }
   function sizeCanvas() {
     cv.width = Math.round(L.W * dpr); cv.height = Math.round(L.H * dpr);
@@ -457,16 +572,25 @@
   }
   function onResize() {
     if (!S) return;
-    const oldW = L.cw, oldH = L.ch, oldD = dpr;
-    const m = measure(); fitCarpet(m); sizeCanvas(); applyTools();
-    if (Math.abs(L.cw - oldW) > 2 || Math.abs(L.ch - oldH) > 2 || oldD !== dpr) renderCarpetArt(S.patternId, S.artSeed);
+    const oldW = BASE.cw, oldH = BASE.ch, oldD = dpr, z = V.anim ? V.anim.z1 : V.z;
+    const mid = toGrid((VP.x0 + VP.x1) / 2, (VP.y0 + VP.y1) / 2);
+    if (root.clientWidth !== L.W || root.clientHeight !== L.H) dropInput();
+    const m = measure(); fitCarpet(m); sizeCanvas();
+    if (z > 1) centreOn(z, mid[0], mid[1]);        // keep looking at the same spot
+    applyTools();
+    if (Math.abs(BASE.cw - oldW) > 2 || Math.abs(BASE.ch - oldH) > 2 || oldD !== dpr) { renderCarpetArt(S.patternId, S.artSeed); prepareSpecks(); }
+  }
+  function prepareSpecks() {
+    const C = window.CarpetClose;
+    try { S.spotsArt = C ? C.prepare(carpetCanvas, S.hid, S.gw, S.gh, Sim().params(S.level).sneak) : null; }
+    catch (e) { S.spotsArt = null; if (window.console) console.error(e); }
   }
   function renderCarpetArt(patternId, seed) {
-    const w = Math.round(L.cw * dpr), h = Math.round(L.ch * dpr);
+    const w = Math.round(BASE.cw * dpr), h = Math.round(BASE.ch * dpr);
     try { carpetCanvas = window.CarpetPatterns.render(patternId, w, h, seed); }
     catch (e) { carpetCanvas = makeCanvas(w, h); const x = carpetCanvas.getContext('2d'); x.fillStyle = '#7fc8d8'; x.fillRect(0, 0, w, h); }
     foamScale = Math.min(dpr, 1.5);
-    foamTmp = makeCanvas(Math.round(L.cw * foamScale), Math.round(L.ch * foamScale));
+    foamTmp = makeCanvas(Math.round(BASE.cw * foamScale), Math.round(BASE.ch * foamScale));
     foamTmpX = foamTmp.getContext('2d'); foamStale = true;
     bubblePat = foamTmpX.createPattern(bubbleTile, 'repeat');
   }
@@ -532,12 +656,12 @@
   // ------------------------------------------------------------------ level setup
   function newLevel() {
     const level = save.level;
-    S = null;
+    dropInput(); S = null; F.last = null;
     const m = measure();
     L.aspect = clamp((m.W - 20) / Math.max(120, m.botY - m.topY), 0.52, 0.8);
     fitCarpet(m); sizeCanvas();
-    const gw = clamp(Math.round(L.cw / 2), 150, 220);
-    const gh = Math.max(60, Math.round(gw * L.ch / L.cw));
+    const gw = clamp(Math.round(BASE.cw / 2), 150, 220);
+    const gh = Math.max(60, Math.round(gw * BASE.ch / BASE.cw));
     const n = gw * gh;
     const seed = ((level * 2654435761) ^ 0x5eed1234) >>> 0;
     let patternId = 'default';
@@ -561,18 +685,23 @@
     let d = null;
     try { d = window.CarpetPatterns.dirt(gw, gh, seed, level); } catch (e) { d = null; }
     if (!d || !d.grime || d.grime.length !== n) d = { grime: new Float32Array(n).fill(0.7), stain: new Float32Array(n), tint: [96, 84, 66] };
-    S = Sim().create({ gw, gh, level, seed, dirt: d, mask });
+    let detail = null;                            // how busy the pattern is, so that hidden specks can hide in it
+    try { if (window.CarpetClose && Sim().params(level).hidden) detail = window.CarpetClose.detail(carpetCanvas, gw, gh); } catch (e) { detail = null; }
+    S = Sim().create({ gw, gh, level, seed, dirt: d, mask, detail });
     Object.assign(S, {
       gw, gh, n, level, patternId, artSeed: seed, wetCol, cover: mask,
       time: 0, milestones: 0, finished: false, ending: null, result: false,
       items: [], found: 0, coinsFound: 0,
       secQ: [], secN: 0, shines: [], spots: null,
+      finds: level >= 12 ? 2 : 3, hinted: null,    // 找脏处 uses left once 90 % is reached; the speck it circled last
+      hidFound: 0, huntSaid: false, pickT: -9, hidTxt: null,
       hintT: 0, hintLast: -99, hintN: {},
       bucketC: 0, bucketL: 0, bucketKey: '', outSeen: 0, drainAcc: 0, drainT: -9
     });
     FX.wetFade = 1;
-    L.sx = L.cw / gw; L.sy = L.ch / gh;
+    resetView();
     applyTools();
+    prepareSpecks();
     waterLUT = makeWaterLUT(S.waterCol);
 
     // overlay canvases (grid res)
@@ -598,9 +727,9 @@
   function markAll() { S.rowDirty.fill(1); S.dMin = 0; S.dMax = S.gh - 1; }
   function snapshot(withItems) {
     const bs = Math.min(dpr, 1.5);
-    const c = makeCanvas(Math.round(L.cw * bs), Math.round(L.ch * bs)), x = c.getContext('2d');
+    const c = makeCanvas(Math.round(BASE.cw * bs), Math.round(BASE.ch * bs)), x = c.getContext('2d');
     x.scale(bs, bs);
-    drawStack(x, 0, 0, L.cw, L.ch, withItems);
+    drawStack(x, 0, 0, BASE.cw, BASE.ch, withItems, 1);
     return c;
   }
   function placeItems(rr) {
@@ -853,11 +982,12 @@
   }
 
   // ------------------------------------------------------------------ rendering
-  function drawStack(c, x, y, w, h, withItems) {
+  function drawStack(c, x, y, w, h, withItems, zoom) {
     c.imageSmoothingEnabled = true;
     try { c.imageSmoothingQuality = 'low'; } catch (e) { /* older */ }
     c.drawImage(carpetCanvas, x, y, w, h);
     if (withItems !== false) drawHiddenItems(c, x, y, w / S.gw, h / S.gh);
+    if (S.spotsArt) window.CarpetClose.drawSpots(c, S.spotsArt, { cx: x, cy: y, sx: w / S.gw, sy: h / S.gh }, zoom);   // under the dirt and water
     if (FX.wetFade > 0.01) {
       c.globalAlpha = FX.wetFade;
       c.globalCompositeOperation = 'multiply';
@@ -886,7 +1016,7 @@
   function drawHiddenItems(c, x, y, sx, sy) {
     for (const it of S.items) {
       if (it.state !== 0) continue;
-      const px = x + it.gx * sx, py = y + it.gy * sy, size = 13 * sx / L.sx * 2;
+      const px = x + it.gx * sx, py = y + it.gy * sy, size = 26 * sx * S.gw / BASE.cw;
       c.save(); c.translate(px, py); c.rotate(it.rot);
       const sp = itemSprite(it.type, 64);
       c.drawImage(sp, -size, -size, size * 2, size * 2);
@@ -985,9 +1115,13 @@
     else drawSqueegeeTool(c, x, y, S.blade.nx, S.blade.ny, sqHalfCss());
     c.restore();
   }
+  // zoomed in, handles are short and see-through: the player is looking for something under them
+  const near = () => clamp((V.z - 1) / 0.8, 0, 1);
   function drawSprayTool(c, x, y) {
-    const nzX = x + 30, nzY = y - 118;            // nozzle tip, up-right of the impact point
+    const near1 = near(), hk = 1 - 0.5 * near1;
+    const nzX = x + 30 * hk, nzY = y - 118 * hk;            // nozzle tip, up-right of the impact point
     const R = sprayRCss();
+    c.globalAlpha = 1 - 0.35 * near1;
     // jet: tapered fan from nozzle to impact (= touch point)
     const jitter = (Math.random() - 0.5) * 1.6;
     const g = c.createLinearGradient(nzX, nzY, x, y);
@@ -1011,7 +1145,8 @@
     c.beginPath(); c.ellipse(x, y, R * 0.55, R * 0.45, 0, 0, Math.PI * 2); c.fill();
     // wand + gun body extending up-right (away from the effect)
     const ux = Math.cos(ang), uy = Math.sin(ang);
-    const bx = nzX - ux * 70, by = nzY - uy * 70;
+    const bx = nzX - ux * 70 * hk, by = nzY - uy * 70 * hk;
+    c.globalAlpha = 1 - 0.55 * near1;
     c.lineCap = 'round';
     c.strokeStyle = 'rgba(30,70,80,0.18)'; c.lineWidth = 8;
     c.beginPath(); c.moveTo(nzX + 4, nzY + 5); c.lineTo(bx + 4, by + 5); c.stroke();
@@ -1032,15 +1167,18 @@
   function drawBrushTool(c, x, y) {
     const R = brushRCss();
     const rot = FX.brushRot;
+    if (fine()) { drawFineBrush(c, x, y, R, rot); return; }
     // handle (up-right)
-    c.lineCap = 'round';
-    const hx = x + 52, hy = y - 74;
+    const near1 = near(), hk = 1 - 0.4 * near1;
+    c.lineCap = 'round'; c.globalAlpha = 1 - 0.5 * near1;
+    const hx = x + Math.max(52 * hk, R * 0.8), hy = y - Math.max(74 * hk, R * 1.1);
     c.strokeStyle = 'rgba(30,70,80,0.15)'; c.lineWidth = 13;
     c.beginPath(); c.moveTo(x + 6, y + 4); c.lineTo(hx + 6, hy + 4); c.stroke();
     c.strokeStyle = '#3cc0d4'; c.lineWidth = 11;
     c.beginPath(); c.moveTo(x + R * 0.45, y - R * 0.6); c.lineTo(hx, hy); c.stroke();
     c.strokeStyle = 'rgba(255,255,255,0.55)'; c.lineWidth = 3;
     c.beginPath(); c.moveTo(x + R * 0.45 - 2, y - R * 0.6 - 2); c.lineTo(hx - 2, hy - 2); c.stroke();
+    c.globalAlpha = 1;
     // head: translucent so the foam stays visible, bristle tufts on the rim
     c.save(); c.translate(x, y); c.rotate(rot);
     c.fillStyle = 'rgba(255,184,107,0.28)';
@@ -1062,13 +1200,32 @@
     }
     c.restore();
   }
+  // detailing brush: a small open ring of bristles, so the speck under it stays in view
+  function drawFineBrush(c, x, y, R, rot) {
+    c.lineCap = 'round';
+    const ex = x + R + 26, ey = y - R - 34, ax = x + R * 0.66, ay = y - R * 0.75;
+    c.globalAlpha = 0.5;
+    c.strokeStyle = '#3cc0d4'; c.lineWidth = 7; c.beginPath(); c.moveTo(ax, ay); c.lineTo(ex, ey); c.stroke();
+    c.strokeStyle = '#ffffff'; c.lineWidth = 2; c.beginPath(); c.moveTo(ax - 1, ay - 1.5); c.lineTo(ex - 1, ey - 1.5); c.stroke();
+    c.globalAlpha = 1;
+    c.save(); c.translate(x, y); c.rotate(rot * 1.6);
+    c.fillStyle = 'rgba(255,184,107,0.1)'; c.beginPath(); c.arc(0, 0, R, 0, Math.PI * 2); c.fill();
+    for (let k = 0; k < 20; k++) {
+      const a = k / 20 * Math.PI * 2, u = Math.cos(a), v = Math.sin(a);
+      c.strokeStyle = k % 2 ? 'rgba(255,250,238,0.95)' : 'rgba(228,208,176,0.95)'; c.lineWidth = 2.2;
+      c.beginPath(); c.moveTo(u * (R - 1), v * (R - 1)); c.lineTo(u * (R - 6.5), v * (R - 6.5)); c.stroke();
+    }
+    c.strokeStyle = 'rgba(255,160,77,0.95)'; c.lineWidth = 2.6; c.beginPath(); c.arc(0, 0, R, 0, Math.PI * 2); c.stroke();
+    c.restore();
+  }
   function drawSqueegeeTool(c, x, y, nx, ny, half) {
     const tx = -ny, ty = nx;                      // blade direction
     // handle points to the trailing side (opposite of motion), angled a bit to the right/up
     let hx = -nx, hy = -ny;
     hx = hx * 0.85 + 0.35; hy = hy * 0.85 - 0.35;
     const hl = Math.hypot(hx, hy) || 1; hx /= hl; hy /= hl;
-    const ex = x + hx * 78, ey = y + hy * 78;
+    const near1 = near(), ex = x + hx * 78 * (1 - 0.4 * near1), ey = y + hy * 78 * (1 - 0.4 * near1);
+    c.globalAlpha = 1 - 0.55 * near1;
     c.lineCap = 'round';
     c.strokeStyle = 'rgba(30,70,80,0.16)'; c.lineWidth = 8;
     c.beginPath(); c.moveTo(x + 4, y + 6); c.lineTo(ex + 4, ey + 6); c.stroke();
@@ -1078,6 +1235,7 @@
     c.beginPath(); c.moveTo(x - nx * 6 - 1, y - ny * 6 - 1.5); c.lineTo(ex - 1, ey - 1.5); c.stroke();
     c.fillStyle = '#ffb86b'; c.beginPath(); c.arc(ex, ey, 7, 0, Math.PI * 2); c.fill();
     c.fillStyle = 'rgba(255,255,255,0.5)'; c.beginPath(); c.arc(ex - 2, ey - 2, 2.4, 0, Math.PI * 2); c.fill();
+    c.globalAlpha = 1 - 0.25 * near1;
     // holder (behind the blade, trailing side)
     const ax = x + tx * half, ay = y + ty * half, bx = x - tx * half, by = y - ty * half;
     const quad = (o0, o1, col) => {
@@ -1101,8 +1259,11 @@
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, cv.width, cv.height);
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const zoomed = V.z > 1.001, clip = zoomed ? clipBox() : null;
+    if (zoomed) { c.save(); rr(c, clip.x, clip.y, clip.w, clip.h, 14); c.clip(); }   // the bars above and below stay readable
     drawCarpetFrame(c);
-    drawStack(c, L.cx, L.cy, L.cw, L.ch, true);
+    drawStack(c, L.cx, L.cy, L.cw, L.ch, true, V.z);
+    if (S.spotsArt) window.CarpetClose.drawPile(c, L, V.z, clip);
     // bow wave in front of the blade
     if (P.id !== null && tool === 'squeegee' && S.blade.active) drawBow(c);
     drawShines(c);
@@ -1111,7 +1272,13 @@
     drawParticles(c);
     if (S.spots) drawSpots(c);
     drawTool(c);
+    if (zoomed) {
+      c.restore();
+      c.strokeStyle = 'rgba(69,201,198,' + (0.55 * Math.min(1, (V.z - 1) * 4)).toFixed(2) + ')'; c.lineWidth = 2;
+      rr(c, clip.x, clip.y, clip.w, clip.h, 14); c.stroke();
+    }
   }
+  function clipBox() { return { x: 3, y: VP.y0 - 3, w: L.W - 6, h: VP.y1 - VP.y0 + 4 }; }
 
   // ------------------------------------------------------------------ section shine, dirt finder, finishing glint
   function stepSectionsQueue() {
@@ -1133,6 +1300,13 @@
   }
   function drawShines(c) {
     for (const s of S.shines) {
+      if (s.spot) {                                // a hidden speck came out: small clean flash
+        const x = L.cx + s.spot.x * L.sx, y = L.cy + s.spot.y * L.sy, R = s.spot.r * L.sx * 2 + 8, a = 1 - s.t;
+        c.globalAlpha = a * 0.7; c.drawImage(glowTile, x - R * 1.3, y - R * 1.3, R * 2.6, R * 2.6);
+        c.globalAlpha = a; c.strokeStyle = '#ffffff'; c.lineWidth = 3 * a + 0.5;
+        c.beginPath(); c.arc(x, y, R * (0.6 + 1.3 * s.t), 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1;
+        continue;
+      }
       const x = L.cx + s.x0 * L.sx, y = L.cy + s.y0 * L.sy, w = (s.x1 - s.x0) * L.sx, h = (s.y1 - s.y0) * L.sy;
       c.globalAlpha = Math.sin(Math.min(1, s.t) * Math.PI) * 0.5;
       c.drawImage(glowTile, x - w * 0.08, y - h * 0.08, w * 1.16, h * 1.16);
@@ -1155,31 +1329,110 @@
   }
   function findDirt() {
     if (!S || S.finished || overlayOpen) return;
-    const list = Sim().hotspots(S, 5) || [];
-    if (!list.length) { showHint(T('找不到明显的脏处了')); return; }
-    S.spots = { list, t: 0 };
-    const sum = {}; let best = list[0].need;
-    for (const h of list) { sum[h.need] = (sum[h.need] || 0) + h.amount; if (sum[h.need] > sum[best]) best = h.need; }
-    nudgeTool(best, 2500);
+    const limited = S.wash >= FIND_AFTER;
+    if (limited && S.spots && S.spots.t < 0.7) return;                 // a double tap costs one use
+    if (limited && S.finds <= 0) { showHint(T('这张的提示用完了')); return; }
+    const list = Sim().hotspots(S, limited ? 3 : 5) || [], hid = limited ? circleSpeck() : null;
+    if (!list.length && !hid) { showHint(T('找不到明显的脏处了')); return; }
+    if (limited) S.finds--;
+    S.spots = { list, hid, t: 0, dur: hid ? 6 : 2.5 };
+    if (list.length) {
+      const sum = {}; let best = list[0].need;
+      for (const h of list) { sum[h.need] = (sum[h.need] || 0) + h.amount; if (sum[h.need] > sum[best]) best = h.need; }
+      nudgeTool(best, 2500);
+    } else { nudgeTool('brush', 2500); nudgeZoom(5000); }
+    if (hid) F.last = [hid.x, hid.y];              // the zoom button goes there next
+    // circles outside the zoomed view would be wasted: step back so all of them show
+    if (V.z > 1.001 && list.concat(hid || []).some(h => { const x = L.cx + h.x * L.sx, y = L.cy + h.y * L.sy; return x < 20 || x > L.W - 20 || y < VP.y0 + 20 || y > VP.y1 - 20; })) goView(1, 0, 0, 0.25);
+    updateFind();
+  }
+  // a wide ring around one hidden speck; asking again about the same one narrows it down
+  function circleSpeck() {
+    const c = Sim().hintHidden(S);
+    if (!c) return null;
+    const h = S.hid.find(q => !q.found), k = Math.pow(0.6, h.hinted | 0);   // asking again for the same speck gives a closer ring
+    h.hinted = (h.hinted | 0) + 1;
+    return { x: h.x + (c.x - h.x) * k, y: h.y + (c.y - h.y) * k, r: c.r * k, h };
+  }
+  function updateFind() {
+    const lim = !!S && S.wash >= FIND_AFTER, key = lim + '|' + (S ? S.finds : 0);
+    if (ui.findKey === key) return;
+    ui.findKey = key;
+    ui.find.classList.toggle('count', lim); ui.find.classList.toggle('empty', lim && S.finds <= 0);
+    ui.findNum.textContent = lim ? String(S.finds) : '';
+  }
+
+  // ------------------------------------------------------------------ hidden specks: found one, counter, first hint
+  function stepHidden() {
+    if (!S.hid.length) return;
+    for (const h of Sim().takeHidden(S)) {
+      const x = L.cx + h.x * L.sx, y = L.cy + h.y * L.sy, n = Sim().hiddenLeft(S);
+      S.hidFound++;
+      S.shines.push({ spot: h, t: 0 });
+      sparkleBurst(x, y, 16, 26, '#fff3b0');
+      aCall('section', Math.min(23, 9 + S.hidFound * 2));
+      vibrate(14);
+      floatText(n ? T('找到一处！还剩 {n} 处', { n }) : T('全找到了！'), clamp(x, 100, L.W - 100), Math.max(VP.y0 + 40, y - 40), true);
+      save.coins += 5; S.coinsFound += 5; store(); bumpCoins();
+      if (S.spots && S.spots.hid) S.spots.hid = null;
+      updateHidden();
+    }
+  }
+  function updateHidden() {
+    const all = S.hid.length, show = all > 0 && !S.finished && (S.wash >= FIND_AFTER || S.hidFound > 0), got = all - Sim().hiddenLeft(S);
+    const key = show ? got + '/' + all : '';
+    if (S.hidTxt !== key) {
+      S.hidTxt = key;
+      if (show) ui.hid.textContent = T('藏渍 {a}/{b}', { a: got, b: all });
+      ui.hid.classList.toggle('show', show); ui.hid.classList.toggle('all', show && got === all);
+      ui.wrap.classList.toggle('cw-hunt', show);
+    }
+    if (show && got < all && !S.huntSaid && S.wash >= FIND_AFTER) {
+      S.huntSaid = true; S.hintLast = S.time;
+      const first = !save.seen.hid, mouse = !!(window.matchMedia && window.matchMedia('(pointer:fine)').matches);
+      showHint(mouse ? T('想拿三星？滚轮放大，找出藏着的小污渍') : T('想拿三星？双指放大，找出藏着的小污渍'), first ? 6000 : 3200);
+      if (first) { save.seen.hid = true; store(); nudgeZoom(9000); }
+    }
   }
   function drawSpots(c) {
     const t = S.spots.t, fade = Math.min(1, t / 0.2, (2.5 - t) / 0.4);
+    if (S.spots.hid) drawSpeckRing(c, S.spots.hid, t, Math.min(1, t / 0.25, (S.spots.dur - t) / 0.5));
     if (fade <= 0) return;
     c.save();
     for (let k = 0; k < S.spots.list.length; k++) {
       const h = S.spots.list[k], x = L.cx + h.x * L.sx, y = L.cy + h.y * L.sy;
+      if (x < 0 || x > L.W || y < VP.y0 || y > VP.y1) continue;     // zoomed in: not in view
       const pulse = 0.5 + 0.5 * Math.sin(t * 6 - k * 0.7), R = Math.max(18, h.r * L.sx) + 3 + pulse * 4;
       c.globalAlpha = fade * 0.35;
       c.strokeStyle = '#ffffff'; c.lineWidth = 8; c.beginPath(); c.arc(x, y, R, 0, Math.PI * 2); c.stroke();
       c.globalAlpha = fade * (0.75 + 0.25 * pulse);
       c.strokeStyle = '#ff9f43'; c.lineWidth = 3; c.beginPath(); c.arc(x, y, R, 0, Math.PI * 2); c.stroke();
       // badge with the tool that is needed here, kept inside the carpet
-      const right = x + R + 26 < L.W, bx = right ? x + R * 0.72 + 9 : x - R * 0.72 - 9, by = Math.max(L.cy + 14, y - R * 0.72 - 9);
+      const right = x + R + 26 < L.W, bx = right ? x + R * 0.72 + 9 : x - R * 0.72 - 9, by = Math.max(VP.y0 + 14, y - R * 0.72 - 9);
       c.globalAlpha = fade;
       c.fillStyle = 'rgba(30,80,90,0.22)'; c.beginPath(); c.arc(bx, by + 2, 15, 0, Math.PI * 2); c.fill();
       c.fillStyle = '#ffffff'; c.beginPath(); c.arc(bx, by, 14.5, 0, Math.PI * 2); c.fill();
       drawMiniTool(c, h.need, bx, by);
     }
+    c.restore();
+  }
+  // "somewhere in here": wide, dashed, slowly turning, with a magnifier instead of a tool
+  function drawSpeckRing(c, h, t, fade) {
+    if (fade <= 0) return;
+    const x = L.cx + h.x * L.sx, y = L.cy + h.y * L.sy, R = h.r * L.sx + 2 * Math.sin(t * 4);
+    c.save(); c.lineCap = 'round';
+    const dash = (off, w, col, al) => {
+      c.globalAlpha = fade * al; c.strokeStyle = col; c.lineWidth = w;
+      const n = 14, st = Math.PI * 2 / n;
+      for (let k = 0; k < n; k++) { const a = off + k * st; c.beginPath(); c.arc(x, y, R, a, a + st * 0.55); c.stroke(); }
+    };
+    dash(t * 0.35, 7, '#ffffff', 0.75); dash(t * 0.35, 3.2, '#1fa3b5', 1);
+    const bx = clamp(x + R * 0.72, 20, L.W - 20), by = clamp(y - R * 0.72, VP.y0 + 18, VP.y1 - 18);
+    c.globalAlpha = fade;
+    c.fillStyle = 'rgba(30,80,90,0.22)'; c.beginPath(); c.arc(bx, by + 2, 15.5, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#ffffff'; c.beginPath(); c.arc(bx, by, 15, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = '#ffa04d'; c.lineWidth = 3.4; c.beginPath(); c.moveTo(bx + 2.6, by + 2.6); c.lineTo(bx + 7, by + 7); c.stroke();
+    c.fillStyle = '#e4f7fa'; c.strokeStyle = '#1fa3b5'; c.lineWidth = 2.4; c.beginPath(); c.arc(bx - 2, by - 2, 5.6, 0, Math.PI * 2); c.fill(); c.stroke();
     c.restore();
   }
   function drawMiniTool(c, id, x, y) {
@@ -1232,8 +1485,8 @@
       if (it.state !== 1) continue;
       const t = it.t;
       const x = L.cx + it.gx * L.sx, y = L.cy + it.gy * L.sy;
-      const s = 13 * (1 + 0.45 * Math.sin(Math.min(1, t / 0.45) * Math.PI)) * (t < 0.12 ? t / 0.12 * 0.4 + 0.6 : 1);
-      c.save(); c.translate(x, y - Math.sin(Math.min(1, t / 0.45) * Math.PI) * 10);
+      const s = 13 * V.z * (1 + 0.45 * Math.sin(Math.min(1, t / 0.45) * Math.PI)) * (t < 0.12 ? t / 0.12 * 0.4 + 0.6 : 1);
+      c.save(); c.translate(x, y - Math.sin(Math.min(1, t / 0.45) * Math.PI) * 10 * V.z);
       const glow = c.createRadialGradient(0, 0, s * 0.2, 0, 0, s * 1.9);
       glow.addColorStop(0, 'rgba(255,250,215,0.85)'); glow.addColorStop(1, 'rgba(255,250,215,0)');
       c.fillStyle = glow; c.beginPath(); c.arc(0, 0, s * 1.9, 0, Math.PI * 2); c.fill();
@@ -1286,14 +1539,15 @@
     // the finish button only changes between strokes, so it never flickers under the finger
     if (P.id === null || force) updateDone(stars);
     ui.find.classList.toggle('show', c >= 0.6 && !S.finished);
+    updateFind(); updateHidden();
     if (force) return;
     while (S.milestones < MILESTONES.length && c >= MILESTONES[S.milestones]) {
       const m = MILESTONES[S.milestones];
       S.milestones++;
       if (S.milestones < MILESTONES.length && c >= MILESTONES[S.milestones]) continue;   // several at once: announce the highest
       aCall('reveal', m);
-      floatText(MILESTONE_TEXT[S.milestones - 1], L.W / 2, L.cy + L.ch * 0.42);
-      for (let k = 0; k < 14; k++) sparkleBurst(L.cx + Math.random() * L.cw, L.cy + Math.random() * L.ch, 1, 0);
+      floatText(MILESTONE_TEXT[S.milestones - 1], L.W / 2, lerp(VP.y0, VP.y1, 0.42));
+      for (let k = 0; k < 14; k++) sparkleBurst(BASE.cx + Math.random() * BASE.cw, BASE.cy + Math.random() * BASE.ch, 1, 0);
       vibrate(12);
     }
   }
@@ -1350,61 +1604,138 @@
     if (S.coach != null || P.id === null || (S.hintT += dt) < 0.4) return;
     S.hintT = 0;
     const k = Sim().takeHint(S), h = HINTS[k];
-    if (!h || S.time - S.hintLast < 5 || (S.hintN[k] | 0) >= 4) return;
+    if (!h || (S.hintN[k] | 0) >= 4 || S.time - S.pickT < 1) return;
+    if (k !== 'tooSmall' && (S.time - S.hintLast < 5 || (tool === 'brush' && S.hid.some(q => !q.found && q.dwell > 0.1)))) return;   // rubbing at a speck: wait for the hint about that
     S.hintLast = S.time; S.hintN[k] = (S.hintN[k] | 0) + 1;
     showHint(h[0], 2600);
-    if (h[1] && h[1] !== tool) nudgeTool(h[1], 2600);
+    if (h[1] === 'zoom') nudgeZoom(4000);
+    else if (h[1] && h[1] !== tool) nudgeTool(h[1], 2600);
   }
   function vibrate(ms) {
     try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* unsupported */ }
   }
 
   // ------------------------------------------------------------------ pointer input
+  // One finger always washes. Two fingers zoom and move the carpet, and never wash: the first finger waits a moment
+  // before it starts, and after a pinch nothing washes until every finger is up. Mouse: left washes, right / middle / Space drags.
+  const evId = (e) => e.pointerId != null ? e.pointerId : 1;
   function onDown(e) {
     if (overlayOpen || !S || S.finished) return;
-    if (P.id !== null) return;                    // ignore extra fingers
     if (!audioUnlocked) { audioUnlocked = true; aCall('unlock'); }
     e.preventDefault && e.preventDefault();
-    P.id = e.pointerId != null ? e.pointerId : 1;
-    try { cv.setPointerCapture && cv.setPointerCapture(P.id); } catch (err) { /* jsdom etc */ }
-    const p = localPt(e);
-    P.x = p[0]; P.y = p[1]; P.lastX = P.x; P.lastY = P.y;
-    P.path = [[P.x, P.y]]; P.speed = 0;
-    beginStroke();
+    const id = evId(e), p = localPt(e), touch = e.pointerType === 'touch';
+    if (F.mode !== 'idle' && !touch) return;       // a mouse or pen does not join in with fingers
+    try { cv.setPointerCapture && cv.setPointerCapture(id); } catch (err) { /* jsdom etc */ }
+    F.pts.delete(id); F.pts.set(id, p); F.hover = null;
+    if (F.pts.size > 1) {
+      if (F.mode === 'wash') endStroke();
+      F.wait = null;
+      if (F.mode !== 'pinch') { F.mode = 'pinch'; V.anim = null; }     // third and later fingers change nothing
+      return;
+    }
+    if (!touch && (F.space || e.button === 1 || e.button === 2)) { F.mode = 'pan'; V.anim = null; cv.style.cursor = 'grabbing'; return; }
+    // zoomed in, the carpet ends at the bars: a touch between the buttons must not wash what cannot be seen
+    if (V.z > 1.001 && (p[1] < VP.y0 - 3 || p[1] > VP.y1 + 3)) { F.mode = 'dead'; return; }
+    F.wait = { id, path: [p], t: 0 }; F.mode = 'wait';
+    if (!touch) startWash();
+  }
+  function startWash() {
+    const w = F.wait, a = w.path[0], b = w.path[w.path.length - 1];
+    F.wait = null; F.mode = 'wash';
+    if (V.anim) { V.anim = null; }                 // the carpet must not slide under the finger
+    if (V.stale) applyTools();
+    P.id = w.id; P.x = b[0]; P.y = b[1]; P.lastX = a[0]; P.lastY = a[1];
+    P.path = w.path; P.speed = 0; P.held = w.t;
+    if (tool === 'squeegee') { const [gx, gy] = toGrid(a[0], a[1]); Sim().bladeBegin(S, gx, gy); }
   }
   function onMove(e) {
-    if (P.id === null || (e.pointerId != null && e.pointerId !== P.id)) return;
+    const id = evId(e), p = localPt(e), q = F.pts.get(id);
+    if (!q) { F.hover = e.pointerType === 'mouse' ? p : null; return; }
     e.preventDefault && e.preventDefault();
+    if (F.mode === 'pinch') { pinch(id, p); return; }
+    F.pts.set(id, p);
+    if (F.mode === 'pan') { V.anim = null; setView(V.z, L.cx + p[0] - q[0], L.cy + p[1] - q[1]); return; }
+    const path = F.mode === 'wait' ? F.wait.path : F.mode === 'wash' && P.id === id ? P.path : null;
+    if (!path) return;
     const evs = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
-    if (evs.length > 1) for (const ce of evs) { const p = localPt(ce); P.path.push(p); }
-    else P.path.push(localPt(e));
-    const last = P.path[P.path.length - 1];
-    P.x = last[0]; P.y = last[1];
+    if (evs.length > 1) for (const ce of evs) path.push(localPt(ce));
+    else path.push(p);
+    const last = path[path.length - 1];
+    if (F.mode === 'wash') { P.x = last[0]; P.y = last[1]; }
+    else if (Math.hypot(last[0] - path[0][0], last[1] - path[0][1]) > TAP_PX) startWash();
+  }
+  function pinch(id, p) {
+    const two = [...F.pts.keys()].slice(0, 2), k = two.indexOf(id);
+    const old = F.pts.get(id);
+    F.pts.set(id, p);                              // keeps its place in the order
+    if (k < 0) return;
+    const o = F.pts.get(two[1 - k]);
+    const d0 = Math.max(24, Math.hypot(old[0] - o[0], old[1] - o[1])), d1 = Math.max(24, Math.hypot(p[0] - o[0], p[1] - o[1]));
+    const z = clamp(V.z * d1 / d0, 1, MAX_ZOOM), r = z / V.z;
+    // the carpet point between the fingers stays between the fingers
+    const mx0 = (old[0] + o[0]) / 2, my0 = (old[1] + o[1]) / 2, mx1 = (p[0] + o[0]) / 2, my1 = (p[1] + o[1]) / 2;
+    setView(z, mx1 - (mx0 - L.cx) * r, my1 - (my0 - L.cy) * r);
   }
   function onUp(e) {
-    if (P.id === null || (e.pointerId != null && e.pointerId !== P.id)) return;
-    try { cv.releasePointerCapture && cv.releasePointerCapture(P.id); } catch (err) { /* ignore */ }
-    endStroke();
+    const id = evId(e);
+    if (!F.pts.has(id)) return;
+    F.pts.delete(id);                              // first, because releasing the capture reports back here
+    try { cv.releasePointerCapture && cv.releasePointerCapture(id); } catch (err) { /* ignore */ }
+    if (F.mode === 'wait') { if (e.type === 'pointercancel') F.wait = null; else { F.wait.t = Math.max(F.wait.t, 1 / 60); startWash(); } }   // a quick tap still counts
+    if (F.mode === 'wash' && P.id !== null) endStroke();
+    if (F.mode === 'pinch' && F.pts.size < 2) gestureEnd();
+    if (F.mode === 'pan') cv.style.cursor = F.space ? 'grab' : '';
+    if (F.mode !== 'pinch') F.mode = F.pts.size ? 'dead' : 'idle';
+  }
+  function gestureEnd() {
+    F.mode = 'dead';
+    if (V.z > 1 && V.z < 1.12) goView(1, 0, 0, 0.15);                  // almost back: snap
+  }
+  // stop whatever the fingers are doing; they have to be lifted before they wash again
+  function dropInput() {
+    if (P.id !== null) endStroke();
+    F.wait = null; F.mode = F.pts.size ? 'dead' : 'idle';
+  }
+  function forgetFingers() { dropInput(); F.pts.clear(); F.mode = 'idle'; }
+  function onWheel(e) {
+    e.preventDefault && e.preventDefault();
+    if (overlayOpen || !S || S.finished || F.mode !== 'idle') return;
+    const u = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 300 : 1, dx = e.deltaX * u, dy = e.deltaY * u, p = localPt(e);
+    if (e.ctrlKey) { zoomAt(V.z * Math.exp(-clamp(dy, -60, 60) * 0.01), p[0], p[1], 0); return; }                                    // trackpad pinch
+    if (Math.abs(dx) > Math.abs(dy)) { if (V.z > 1) { V.anim = null; setView(V.z, L.cx - dx, L.cy - dy); } return; }
+    const z0 = V.anim ? V.anim.z1 : V.z, z = clamp(z0 * Math.exp(-clamp(dy, -200, 200) * 0.0025), 1, MAX_ZOOM);
+    zoomAt(z < 1.04 ? 1 : z, p[0], p[1], 0.14);
+  }
+  function onKey(e) {
+    if (overlayOpen || !S || S.finished) return;
+    const b = document.activeElement;
+    if (e.key === ' ') { if (b && b.tagName === 'BUTTON') return; e.preventDefault(); if (!F.space) { F.space = true; if (F.mode === 'idle') cv.style.cursor = 'grab'; } return; }
+    if (e.ctrlKey || e.metaKey || e.altKey || F.mode !== 'idle') return;
+    const z0 = V.anim ? V.anim.z1 : V.z, f = e.key === '+' || e.key === '=' ? 1.4 : e.key === '-' || e.key === '_' ? 1 / 1.4 : e.key === '0' ? 0 : -1;
+    if (f < 0) return;
+    e.preventDefault();
+    const p = F.hover || (F.last ? [L.cx + F.last[0] * L.sx, L.cy + F.last[1] * L.sy] : [(VP.x0 + VP.x1) / 2, (VP.y0 + VP.y1) / 2]);
+    zoomAt(z0 * f < 1.04 ? 1 : z0 * f, p[0], p[1], 0.16);
   }
   let audioUnlocked = false;
   function localPt(e) {
     const r = cv.getBoundingClientRect();
     return [e.clientX - (r.left || 0), e.clientY - (r.top || 0)];
   }
-  function beginStroke() {
-    if (tool === 'squeegee') { const [gx, gy] = toGrid(P.x, P.y); Sim().bladeBegin(S, gx, gy); }
-  }
   function endStroke() {
-    processInput(0);                       // flush the last bit of path
+    processInput(tool === 'spray' && P.path.length ? 1 / 60 : 0);   // flush the last bit of path (the jet needs time to act)
     if (tool === 'squeegee' && S.blade.active) {
       if (Sim().bladeEnd(S) > S.gw * 0.08) aCall('splash');
     }
     P.id = null; P.path = [];
+    if (F.mode === 'wash') F.mode = 'dead';
   }
 
   // consume queued pointer path for this frame and run the active tool
   function processInput(dt) {
+    if (F.wait && (F.wait.t += dt) >= TAP_MS) startWash();
     if (P.id === null) { FX.scrubAmt = 0; FX.sqSpeed = 0; return; }
+    if (P.held) { dt += P.held; P.held = 0; }      // the moment the finger had to wait
     const pts = P.path.length ? P.path : [[P.x, P.y]];
     const start = [P.lastX, P.lastY];
     const all = [start].concat(pts);
@@ -1422,6 +1753,7 @@
     else if (tool === 'brush') { if (dt > 0 || grid.length > 1) useBrush(grid, dt); }
     else if (S.blade.active) useBlade(grid, dt, moved);
     P.lastX = css[css.length - 1][0]; P.lastY = css[css.length - 1][1];
+    F.last = grid[grid.length - 1];
     P.path = [];
   }
 
@@ -1464,10 +1796,16 @@
   function useBrush(grid, dt) {
     const R = brushRCss(), rg = R / L.sx, [gx, gy] = grid[grid.length - 1], watch = crustUnder(gx, gy, rg);
     const res = Sim().brush(S, grid, dt);
+    let on = null;
+    if (S.hid.length) {
+      if (fine()) on = Sim().pick(S, grid, rg); else Sim().pickTooBig(S, gx, gy, dt);
+      if (on) { S.pickT = S.time; partFoam(on, rg); }
+    }
     crackBroken(watch);
     let f = 0, n = 0;
     for (const [u, v] of PROBE) { const i = cellAt(gx + u * rg, gy + v * rg); if (i >= 0) { f += S.foam[i]; n++; } }
     FX.lather = lerp(FX.lather, n ? clamp(f / n * 1.3, 0, 1) : 0, 0.25);
+    if (S.time - S.pickT < 0.15) FX.lather = 0.4;  // drier, scratchier sound while a hidden speck is coming out
     FX.scrubAmt = clamp(P.speed / 700, 0, 1) * 0.9 + 0.1;
     FX.brushRot = lerp(FX.brushRot, Math.sin(S.time * 11) * 0.18 * clamp(P.speed / 600, 0, 1), 0.3);
     if (res.moved > 0.5 && FX.lather > 0.15) {
@@ -1477,6 +1815,18 @@
       }
       if (frameNo - FX.lastPop > 6 && Math.random() < 0.35 * FX.lather) { FX.lastPop = frameNo; aCall('pop'); }
     }
+  }
+  // the fine brush pushes the foam off the speck it is rubbing, so you can see it come out
+  function partFoam(h, rg) {
+    const R = h.r * 1.9 + 1, y0 = Math.max(0, Math.floor(h.y - R)), y1 = Math.min(S.gh - 1, Math.ceil(h.y + R));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = Math.max(0, Math.floor(h.x - R)); x <= Math.min(S.gw - 1, Math.ceil(h.x + R)); x++) {
+        const d = Math.hypot(x + 0.5 - h.x, y + 0.5 - h.y) / R;
+        if (d < 1) S.foam[y * S.gw + x] = Math.min(S.foam[y * S.gw + x], 0.3 * d * d);
+      }
+      S.rowDirty[y] = 1;
+    }
+    S.dMin = Math.min(S.dMin, y0); S.dMax = Math.max(S.dMax, y1);
   }
   function useBlade(grid, dt, moved) {
     let rem = 0;
@@ -1503,13 +1853,14 @@
   // ------------------------------------------------------------------ finishing (never cleans anything for the player)
   function finishLevel(force) {
     if (!S || S.finished) return false;
-    if (P.id !== null) endStroke();
+    dropInput();
     Sim().measure(S);
     if (!force && S.clean < Sim().PASS) { updateDone(0); showHint(T('还差一点，要洗到 90% 才能收工')); return false; }
     S.finished = true; S.spots = null;
     S.finalClean = S.clean; S.finalStars = Math.max(1, starsFor(S.clean));
     S.ending = { t: 0, dur: 1.5, won: false };
-    updateDone(0); ui.find.classList.remove('show'); ui.hint.classList.remove('show');
+    if (V.z > 1) goView(1, 0, 0, 0.25);            // step back to see the whole rug
+    updateHidden(); updateDone(0); ui.find.classList.remove('show'); ui.hint.classList.remove('show');
     aCall('spray', 0); aCall('scrub', 0); aCall('squeegee', 0, 0);
     return true;
   }
@@ -1613,8 +1964,9 @@
     cc.addEventListener('pointerup', () => { dragging = false; });
     cc.addEventListener('pointercancel', () => { dragging = false; });
     const mm = Math.floor(S.time / 60), ss = Math.floor(S.time % 60);
-    el('div', 'cw-stats', `<span>${T('干净度 {p}', { p: pctText(S.finalClean) })}</span><span>${T('刮出脏水 {n} 升', { n: Math.round(litres()) })}</span><span>${T('用时 {t}', { t: mm + ':' + String(ss).padStart(2, '0') })}</span><span><i class="cw-coin"></i>+${coins}</span>` + (S.found ? `<span>${T('发现 {n} 件宝物 +{c}', { n: S.found, c: S.coinsFound })}</span>` : ''), card);
-    if (stars < 3) el('p', null, stars === 1 ? T('洗到 95% 有两颗星，金币更多') : T('洗到 99% 有三颗星，金币最多'), card);
+    el('div', 'cw-stats', `<span>${T('干净度 {p}', { p: pctText(S.finalClean) })}</span><span>${T('刮出脏水 {n} 升', { n: Math.round(litres()) })}</span><span>${T('用时 {t}', { t: mm + ':' + String(ss).padStart(2, '0') })}</span><span><i class="cw-coin"></i>+${coins}</span>` + (S.found ? `<span>${T('发现 {n} 件宝物 +{c}', { n: S.found, c: S.coinsFound - 5 * S.hidFound })}</span>` : '') + (S.hidFound ? `<span>${T('藏渍 {a}/{b}', { a: S.hidFound, b: S.hid.length })} +${5 * S.hidFound}</span>` : ''), card);
+    const hidden = Sim().hiddenLeft(S);
+    if (stars < 3) el('p', null, hidden ? T('还有 {n} 处藏渍没找到，放大看看', { n: hidden }) : stars === 1 ? T('洗到 95% 有两颗星，金币更多') : T('洗到 99% 有三颗星，金币最多'), card);
     const btns = el('div', 'cw-btns', null, card);
     if (stars < 3) {
       const more = el('button', 'cw-btn gray', T('再洗一会儿'), btns);
@@ -1636,7 +1988,7 @@
   }
   function openUpgrades() {
     if (overlayOpen) return;
-    if (P.id !== null) endStroke();
+    dropInput();
     const ov = overlay();
     const card = el('div', 'cw-card', null, ov);
     el('h2', null, T('升级工具'), card);
@@ -1669,7 +2021,7 @@
   }
   function openBook() {
     if (overlayOpen) return;
-    if (P.id !== null) endStroke();
+    dropInput();
     const ov = overlay();
     const card = el('div', 'cw-card', null, ov);
     el('h2', null, T('收藏册'), card);
@@ -1732,10 +2084,12 @@
   function step(dt, doRender) {
     frameNo++;
     if (!S) return;
+    stepView(dt);
     const play = !S.finished && !overlayOpen;
     if (play) {
       S.time += dt;
       processInput(dt);
+      stepHidden();
       Sim().tick(S, dt);
       ambientPops();
       pollHint(dt);
@@ -1744,7 +2098,7 @@
       if (frameNo % 10 === 0) { checkItems(); stepCoach(); }
     }
     stepShines(dt);
-    if (S.spots && (S.spots.t += dt) > 2.5) S.spots = null;
+    if (S.spots && (S.spots.t += dt) > (S.spots.hid ? S.spots.dur : 2.5)) S.spots = null;
     if (S.ending) stepEnding(dt);
     stepParticles(dt);
     stepItems(dt);
@@ -1822,6 +2176,9 @@
     },
     step(n, dt) { for (let k = 0; k < (n || 1); k++) step(dt || 1 / 60, k === n - 1); },
     render() { updateImages(); render(); },
+    zoom(z, gx, gy) { dropInput(); centreOn(z, gx == null ? S.gw / 2 : gx, gy == null ? S.gh / 2 : gy, 0); applyTools(); updateZoomBtn(); },
+    get view() { return { z: V.z }; },
+    get findLeft() { return S ? S.finds : 0; },
     closeOverlays() { ui.wrap.querySelectorAll('.cw-ov,.cw-tutbg,.cw-tut').forEach(e => e.remove()); overlayOpen = false; for (const k in ui.tools) ui.tools[k].classList.remove('pulse'); save.tut = save.tut2 = true; if (S) S.coach = null; },
     ui
   };

@@ -1,7 +1,7 @@
 # 洗地毯 — 模块约定（第二版：付出才有收获）
 
 手机竖屏 HTML5 canvas 小游戏。纯 ES2020 classic script，无库、无网络资源、无图片音频文件，画面声音全部程序生成且原创。
-`build.sh` 按顺序把 `src/patterns.js`、`src/audio.js`、`src/sim.js`、`src/game.js` 内联进 `src/index.html` → `dist/index.html`。
+`build.sh` 按顺序把 `src/patterns.js`、`src/audio.js`、`src/sim.js`、`src/close.js`、`src/game.js` 内联进 `src/index.html` → `dist/index.html`。
 每个文件只挂一个全局：`CarpetPatterns`、`CarpetAudio`、`CarpetSim`、`CarpetGame`。
 
 ## 玩法（像真的洗地毯）
@@ -14,6 +14,9 @@
 - **难度曲线**：目的是让玩家沉浸。第 1–3 张洗一轮就能收工；第 3 张起要先冲透，第 4 张起刷完要再冲一遍；从第 7 张起每 4 张有一张放松关（7、11、15…）。一次只加一个新东西，用一行提示说明，不弹窗；第 1 张边洗边引导。
 - 工具大小只在 `CarpetSim.toolSizes(up)` 里定义。
 - 没有自动过关，也不替玩家清掉剩下的脏。干净度 ≥90% 才能收工（★），≥95% ★★，≥99% ★★★。「找脏处」会圈出剩下的脏和该用的工具。
+- **藏渍**（第 5 张起，1 到 6 处）：藏在绒毛和花纹里的小污渍，洗不掉，要放大后用刷子（自动变成小刷头）来回搓。只影响星星，不影响 90% 收工：一处没找到最多 94%（★），找到一半才能过 95%（★★），全找到才能到 99%（★★★）。不放大时不显眼，放大后一定看得清；越往后颜色越接近花纹、越小、越藏在花纹密的地方。
+- **放大**：双指放大和移动，单指永远是洗；电脑用滚轮放大、右键或空格拖动；也有放大按钮。最大 4 倍。
+- 「找脏处」：不到 90% 时不限次数，圈出最脏的几处；到 90% 后每张限用 3 次（第 12 张起 2 次），圈一个大概范围，藏渍在圈里但不在正中间。
 - TOUCH RULE：工具的作用点必须正好在手指触点上。
 - 画面干净明亮，不要泥肉感、贴纸/旧木头/皱纸质感；脏的颜色是灰褐，不发红。
 
@@ -48,6 +51,13 @@ CarpetSim.takeEdge(s) -> [[x,y],...]         // 从地毯边缘流走的水滴�
 CarpetSim.takeHint(s) -> null | 'dryBrush'|'fullFoam'|'unflushed'|'deepUnder'|'dirtyWater'|'crust'|'oilWait'
                                              // 玩家正在做无用功时的原因，调用即清空
 CarpetSim.hotspots(s, max) -> [{x,y,r,need,amount}]  // 剩余最脏的几处，need='spray'|'brush'|'squeegee'
+CarpetSim.create 还可收 detail: Float32Array 0..1（每格花纹有多密），用来决定藏渍放哪
+s.wash (0..1) 只算洗的干净度；s.clean 是算上藏渍后的干净度（星星和进度条用它；没有藏渍时两者相等）
+s.hid = [{x,y,r,rot,seed,p,found}]           // 藏渍，坐标和半径单位=格子；p 0..1 搓掉的进度
+CarpetSim.pick(s, pts, R) -> 正在搓的藏渍或 null      // 放大时刷子每帧调；R=小刷头半径（格子）
+CarpetSim.pickTooBig(s, x, y, dt)            // 没放大时刷子每帧调；一直搓同一处藏渍会触发 takeHint 的 'tooSmall'
+CarpetSim.takeHidden(s) -> [{x,y,r}]         // 刚找到的藏渍，各报一次
+CarpetSim.hiddenLeft(s); CarpetSim.hintHidden(s) -> {x,y,r} 或 null   // 含一处藏渍的大圈
 s.out = {water, dirt}                        // 累计刮出地毯外的水量/脏量
 s.stroke = {water, dirt}                     // 当前/最近一次刮水刮走的水量/脏量；dirt/water≈水的黑度
 ```
@@ -63,6 +73,14 @@ section(n)                        // 第 n 块分区洗净的“叮”，音高�
 drain(amount 0..1)                // 脏水冲进地漏的一小段哗哗声
 ```
 连续音每帧都会调用，必须平滑、便宜、不爆音；缺 AudioContext 时安全。
+
+## window.CarpetClose（src/close.js，放大后的细节，在 game.js 之前加载）
+```js
+CarpetClose.detail(art, gw, gh) -> Float32Array      // 从地毯画面算每格花纹有多密，0..1
+CarpetClose.prepare(art, hid, gw, gh, sneak) -> spots // 取每处藏渍周围的颜色，算好颜色和形状，画的时候不再读像素
+CarpetClose.drawSpots(c, spots, L, zoom)             // 画没找到的藏渍（在脏和水的下面）；L={cx,cy,sx,sy} 是放大后的值
+CarpetClose.drawPile(c, L, zoom, clip)               // 放大后叠一层清楚的绒毛纹理；zoom<=1.2 时什么都不画
+```
 
 ## window.CarpetGame（src/game.js）
 `CarpetGame.start(rootElement)`。存档键仍是 `carpetwash.v1`，旧存档（level coins up best items tut muted cleaned）必须能继续用，新字段缺了要有默认值。
