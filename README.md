@@ -1,8 +1,14 @@
 # 洗地毯
 
-手机竖屏解压小游戏。喷枪冲水 → 刷子给顽固污渍打泡沫 → 刮板把脏水推走，露出鲜亮花纹。
+手机竖屏解压小游戏。像真的洗地毯：喷枪冲透 → 刷子搓泡 → 再冲开 → 刮板刮走脏水，脏得深的地方要洗好几轮，水从黑到清，花纹一层层露出来。
 
-- 源码：src/patterns.js（9 种原创地毯花纹 + 污渍）、src/audio.js（WebAudio 合成音效）、src/game.js（玩法、界面、存档）
+- 没有自动过关：干净度到 90% 才能收工，95% 两颗星，99% 三颗星。
+- 越往后脏得越深；第 3 张起有油渍（先让泡沫泡软），第 5 张起有干泥块（用喷枪对准冲碎）。
+
+## 文件
+
+- 源码：src/patterns.js（9 种原创地毯花纹 + 污渍）、src/audio.js（WebAudio 合成音效）、src/sim.js（去污规则和难度，纯计算）、src/game.js（画面、界面、存档）
 - 构建：`./build.sh` → dist/index.html（单文件）
-- 测试：先装依赖 `npm install --no-save jsdom @napi-rs/canvas`，再跑 `node test/run_game.js`（模拟触摸，截图在 test/out/）
-- 调研：research.md；模块约定：CONTRACT.md
+- 平衡检查：`node test/balance.js`（不用装依赖；模拟玩家用六种打法洗第 1 到 30 张，偷懒能过关就报错）
+- 界面测试：先装 `npm install --no-save @napi-rs/canvas`，再跑 `node test/run_game.js`（截图在 test/out/；可用 `--only=shots|wash|rules|save` 分段跑）
+- 模块约定：CONTRACT.md；调研：research.md

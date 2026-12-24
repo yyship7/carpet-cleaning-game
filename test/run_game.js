@@ -1,325 +1,303 @@
-// Headless test harness: jsdom + @napi-rs/canvas.  Run: node test/run_game.js
+// Headless game test: test/mini_dom.js + @napi-rs/canvas, real pointer events, virtual clock.
+//   NODE_PATH=... node test/run_game.js [--level=5] [--shots=1,3,5,8,12] [--sheet[=name]] [--only=shots|wash|rules|save]
+//   --level=N  carpet used for the round-by-round pictures (default 5; env LEVEL works too)
+//   --sheet    also writes test/out/contact_sheet.png with every picture
+// Exit code 1 when anything fails. Pictures (canvas only, no buttons) go to test/out/.
 'use strict';
-const path = require('path');
-const fs = require('fs');
-const { JSDOM, VirtualConsole } = require('jsdom');
+const path = require('path'), fs = require('fs');
 const { createCanvas } = require('@napi-rs/canvas');
+const { createWindow, backing } = require('./mini_dom');
+const { Bot, strategies } = require('./balance');
 
-const ROOT = path.join(__dirname, '..');
-const OUT = path.join(__dirname, 'out');
+const ROOT = path.join(__dirname, '..'), OUT = path.join(__dirname, 'out');
 fs.mkdirSync(OUT, { recursive: true });
+const arg = {}; for (const a of process.argv.slice(2)) { const m = /^--?([\w]+)(?:=(.*))?$/.exec(a); if (m) arg[m[1]] = m[2] === undefined ? true : m[2]; }
+const STAGE_LEVEL = +(arg.level || process.env.LEVEL || 5), SHOTS = String(arg.shots || '1,3,5,8,12').split(',').map(Number);
+const want = (part) => !arg.only || String(arg.only).split(',').includes(part);
+const FRAME = 1000 / 60, KEY = 'carpetwash.v1';
 
-const errors = [];
-const vc = new VirtualConsole();
-vc.on('error', (...a) => { errors.push(a.map(String).join(' ')); console.log('[console.error]', ...a); });
-vc.on('warn', (...a) => console.log('[console.warn]', ...a));
-vc.on('log', (...a) => console.log('[page]', ...a));
-vc.on('jsdomError', (e) => { errors.push(String(e && e.stack || e)); console.log('[jsdomError]', e && e.message); });
-
-const W = 390, H = 844, DPR = 2;
-const dom = new JSDOM('<!DOCTYPE html><html><head></head><body><div id="app"></div></body></html>', {
-  pretendToBeVisual: true, runScripts: 'outside-only', virtualConsole: vc, url: 'https://localhost/'
-});
-const win = dom.window;
-Object.defineProperty(win, 'innerWidth', { value: W, configurable: true, writable: true });
-Object.defineProperty(win, 'innerHeight', { value: H, configurable: true, writable: true });
-Object.defineProperty(win, 'devicePixelRatio', { value: DPR, configurable: true, writable: true });
-win.navigator.vibrate = (ms) => { vib.count++; return true; };
-const vib = { count: 0 };
-
-// ---- canvas shim
-const CP = win.HTMLCanvasElement.prototype;
-function backing(el) {
-  if (!el._backing) el._backing = createCanvas(Math.max(1, el._w || 300), Math.max(1, el._h || 150));
-  return el._backing;
+// ---------------------------------------------------------------- results
+const fails = []; let passed = 0;
+function check(ok, name, info) {
+  if (ok) passed++; else fails.push(name + (info !== undefined ? '  → ' + info : ''));
+  console.log((ok ? '  ok   ' : '  FAIL ') + name + (info !== undefined && (!ok || info !== '') ? '  (' + info + ')' : ''));
 }
-const unwrap = (x) => (x && x._backing !== undefined) ? backing(x) : x;
-for (const dim of ['width', 'height']) {
-  Object.defineProperty(CP, dim, {
-    configurable: true,
-    get() { return this['_' + dim[0]] != null ? this['_' + dim[0]] : (dim === 'width' ? 300 : 150); },
-    set(v) {
-      v = Math.max(0, v | 0); this['_' + dim[0]] = v;
-      if (this._backing) { this._backing[dim] = Math.max(1, v); }
-      else this._backing = undefined;
-    }
-  });
-}
-CP.getContext = function (type) {
-  if (type !== '2d') return null;
-  if (this._ctx) return this._ctx;
-  if (this._backing === undefined) this._backing = null;
-  const b = backing(this), t = b.getContext('2d'), el = this;
-  this._ctx = new Proxy(t, {
-    get(tt, k) {
-      if (k === 'canvas') return el;
-      const v = tt[k];
-      if (typeof v === 'function') {
-        if (k === 'drawImage') return (img, ...a) => tt.drawImage(unwrap(img), ...a);
-        if (k === 'createPattern') return (img, r) => tt.createPattern(unwrap(img), r);
-        return v.bind(tt);
-      }
-      return v;
-    },
-    set(tt, k, v) { tt[k] = v; return true; }
-  });
-  return this._ctx;
-};
-CP.toDataURL = function () { return backing(this).toDataURL('image/png'); };
+const section = (t) => console.log('\n== ' + t);
+const oops = (where, e) => { fails.push(where + ': ' + (e && e.stack || e)); console.log('  FAIL ' + where, e); };
+const cerr = console.error; console.error = (...a) => { oops('console.error', a.map(x => x && x.stack || String(x)).join(' ')); };   // the game loop reports exceptions here
 
-// ---- rAF shim (manual stepping)
-let rafQ = [], now = 0;
-win.requestAnimationFrame = (f) => { rafQ.push(f); return rafQ.length; };
-win.cancelAnimationFrame = () => {};
-function tick(n) {
-  for (let k = 0; k < n; k++) {
-    now += 1000 / 60;
-    const q = rafQ; rafQ = [];
-    for (const f of q) { try { f(now); } catch (e) { errors.push(String(e.stack || e)); console.log('[raf error]', e); } }
-    const st = win.CarpetGame && win.CarpetGame.debug.state;
-    if (st && st.sweep && st.sweep.t > 0.6 && !tick.sweepSnapped) { tick.sweepSnapped = true; snap('13_final_sweep'); }
-  }
-}
-win.addEventListener('error', (e) => { errors.push(String(e.error && e.error.stack || e.message)); });
-
-// ---- load scripts
-function load(file) {
-  const src = fs.readFileSync(file, 'utf8');
-  try { win.eval(src + '\n//# sourceURL=' + file); }
-  catch (e) { errors.push(String(e.stack || e)); console.log('[load error]', file, e); }
-}
-const real = { patterns: fs.existsSync(path.join(ROOT, 'src/patterns.js')), audio: fs.existsSync(path.join(ROOT, 'src/audio.js')) };
-if (real.patterns) load(path.join(ROOT, 'src/patterns.js'));
-if (real.audio) load(path.join(ROOT, 'src/audio.js'));
-load(path.join(__dirname, 'stubs.js')); // only fills in what's missing
-console.log('using real patterns.js:', real.patterns, ' real audio.js:', real.audio);
-load(path.join(ROOT, 'src/game.js'));
-
-const t0 = Date.now();
-win.CarpetGame.start(win.document.getElementById('app'));
-console.log('start() took', Date.now() - t0, 'ms');
-const G = win.CarpetGame.debug;
-const doc = win.document;
-const canvas = doc.querySelector('.cw-canvas');
-
-function snap(name) {
-  // composite on the page's CSS background so the PNG looks like the real screen
-  const src = backing(canvas), o = createCanvas(src.width, src.height), x = o.getContext('2d');
-  const g = x.createLinearGradient(0, 0, 0, src.height); g.addColorStop(0, '#f3fbfc'); g.addColorStop(1, '#e2f3f5');
-  x.fillStyle = g; x.fillRect(0, 0, src.width, src.height); x.drawImage(src, 0, 0);
-  const buf = o.toBuffer('image/png');
-  fs.writeFileSync(path.join(OUT, name + '.png'), buf);
-}
-function ev(type, x, y, id) {
-  const e = new win.MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true });
-  Object.defineProperty(e, 'pointerId', { value: id == null ? 1 : id });
-  Object.defineProperty(e, 'pointerType', { value: 'touch' });
-  canvas.dispatchEvent(e);
-}
-const L = () => G.layout;
-const cx = (u) => L().cx + u * L().cw, cy = (v) => L().cy + v * L().ch;
-// drag through normalised points, `speed` css px per frame
-function drag(pts, speed, opts) {
-  opts = opts || {};
-  let [x, y] = [cx(pts[0][0]), cy(pts[0][1])];
-  ev('pointerdown', x, y);
-  tick(1);
-  for (let k = 1; k < pts.length; k++) {
-    const tx = cx(pts[k][0]), ty = cy(pts[k][1]);
-    const d = Math.hypot(tx - x, ty - y), n = Math.max(1, Math.ceil(d / speed));
-    const sx = x, sy = y;
-    for (let s = 1; s <= n; s++) {
-      x = sx + (tx - sx) * s / n; y = sy + (ty - sy) * s / n;
-      ev('pointermove', x, y);
-      tick(1);
-      if (opts.snapAt && opts.snapAt.k === k && s === Math.round(n * opts.snapAt.f)) snap(opts.snapAt.name);
-    }
-  }
-  if (opts.hold) tick(opts.hold);
-  if (!opts.keepDown) { ev('pointerup', x, y); tick(1); }
-}
-const pct = () => G.cleanPercent();
-const sqHalf = () => 44 + 11 * G.save.up.squeegee;
-const report = (phase) => console.log(`[${phase}] clean% = ${pct()}  (HUD: ${doc.querySelector('.cw-prog-text').textContent})  time=${G.state.time.toFixed(1)}s`);
-
-// ---------------------------------------------------------------- run
-tick(3);
-console.log('layout', JSON.stringify(L()), 'grid', G.state.gw, 'x', G.state.gh, 'level', G.level, 'pattern', G.state.patternId);
-snap('00_start_tutorial');
-// tutorial: tap 3 times
-for (let k = 0; k < 3; k++) { const t = doc.querySelector('.cw-tut'); if (t) t.dispatchEvent(new win.MouseEvent('click', { bubbles: true })); tick(2); }
-console.log('tutorial dismissed:', !doc.querySelector('.cw-tut'), 'save.tut', G.save.tut, 'tool', G.tool);
-tick(2);
-snap('01_dirty');
-report('initial');
-
-// multi-touch: a second pointer must be ignored
-ev('pointerdown', cx(0.5), cy(0.5), 1); tick(1);
-ev('pointerdown', cx(0.2), cy(0.2), 2); ev('pointermove', cx(0.25), cy(0.2), 2); tick(1);
-ev('pointerup', cx(0.5), cy(0.5), 1); tick(1);
-
-// ---- phase 1: spray across the carpet in horizontal passes
-G.setTool('spray');
-const rows = [];
-for (let v = 0.03; v <= 0.98; v += 0.05) rows.push(v);
-rows.forEach((v, r) => {
-  const a = r % 2 ? [0.98, v] : [0.02, v], b = r % 2 ? [0.02, v] : [0.98, v];
-  drag([a, b], 9, r === 8 ? { snapAt: { k: 1, f: 0.55, name: '02_spray_mid' } } : null);
-});
-tick(30);
-snap('03_after_spray');
-report('after spray');
-
-const S = G.state;
-// ---- hint test: squeegee over an un-foamed stain should show '先用刷子打泡沫'
-{
-  let best = -1, bi = 0; for (let i = 0; i < S.n; i++) if (S.stain[i] > best) { best = S.stain[i]; bi = i; }
-  const u = (bi % S.gw) / S.gw, v = Math.floor(bi / S.gw) / S.gh;
-  G.setTool('squeegee');
-  drag([[u, v - 0.04], [u, v + 0.04]], 3);
-  console.log('hint after squeegee on raw stain:', JSON.stringify(doc.querySelector('.cw-hint').textContent), doc.querySelector('.cw-hint').classList.contains('show'));
-}
-// ---- phase 2: brush on stains
-G.setTool('brush');
-const stains = [];
-{
-  const { gw, gh, stain } = S;
-  const seen = new Uint8Array(gw * gh);
-  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
-    const i = y * gw + x;
-    if (stain[i] > 0.4 && !seen[i]) {
-      // flood to get the blob centre
-      let sx = 0, sy = 0, c = 0; const st = [i]; seen[i] = 1;
-      while (st.length) { const j = st.pop(); const jx = j % gw, jy = (j / gw) | 0; sx += jx; sy += jy; c++;
-        for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = jx + ox, ny = jy + oy; if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue; const q = ny * gw + nx; if (!seen[q] && stain[q] > 0.15) { seen[q] = 1; st.push(q); } } }
-      stains.push([sx / c / gw, sy / c / gh, c]);
-    }
-  }
-}
-console.log('stains found:', stains.length, stains.map(s => `(${s[0].toFixed(2)},${s[1].toFixed(2)} n=${s[2]})`).join(' '));
-let stainBefore = 0; for (let i = 0; i < S.n; i++) stainBefore += S.stain[i];
-stains.forEach((s, k) => {
-  const [u, v] = s, du = 0.07, dv = 0.035;
-  const pts = [[u - du, v - dv]];
-  for (let r = 0; r < 4; r++) { pts.push([u + du, v - dv + r * 0.02]); pts.push([u - du, v - dv + r * 0.02 + 0.01]); }
-  for (let r = 0; r < 3; r++) { pts.push([u + du * 0.5, v + dv]); pts.push([u - du * 0.5, v - dv]); }
-  drag(pts, 11, k === 0 ? { snapAt: { k: 5, f: 0.5, name: '04_brush_mid' } } : null);
-});
-let stainAfter = 0, looseAfter = 0; for (let i = 0; i < S.n; i++) { stainAfter += S.stain[i]; looseAfter += S.loose[i]; }
-console.log(`stain total ${stainBefore.toFixed(0)} -> ${stainAfter.toFixed(0)}, loose ${looseAfter.toFixed(0)}`);
-tick(20);
-snap('05_after_brush');
-report('after brush');
-
-G.setTool('squeegee');
-// ---- phase 3a: horizontal squeegee mid-carpet stroke that ends inside (puddle), then cleanup
-drag([[0.1, 0.5], [0.1, 0.62]], 8);
-drag([[0.05, 0.3], [0.6, 0.3]], 10, { keepDown: true });
-snap('10_squeegee_horizontal_down');
-ev('pointerup', cx(0.6), cy(0.3)); tick(10);
-snap('11_puddle_dumped');
-report('after mid strokes');
-// ---- phase 3: squeegee in vertical strokes, top -> bottom
-G.setTool('squeegee');
-const bladeW = (44 * 2) / L().cw;   // base blade width (normalised)
-const cols = [];
-for (let u = bladeW * 0.42; u < 1 + bladeW * 0.3; u += bladeW * 0.85) cols.push(Math.min(u, 1 - bladeW * 0.3));
-let first = true;
-const strokeLog = [];
-cols.forEach((u, k) => {
-  const opts = k === 1 ? { snapAt: { k: 1, f: 0.6, name: '06_squeegee_mid' } } : null;
-  drag([[u, -0.03], [u, 1.04]], 10, opts);
-  if (k === 1) snap('07_squeegee_stroke_end');
-  if (first) { tick(100); snap('08_after_one_stroke_dried'); first = false; if (process.env.PROBE) { const S=G.state; const rowsBad={}; for(let y=0;y<S.gh;y++)for(let x=2;x<38;x++){const i=y*S.gw+x; if(S.grime[i]>0.1||S.water[i]>0.03||S.loose[i]>0.05) rowsBad[y]=(rowsBad[y]||'')+`${x}:g${S.grime[i].toFixed(2)}w${S.water[i].toFixed(2)}l${S.loose[i].toFixed(2)}d${S.damp[i].toFixed(2)} `;} console.log('PROBE', JSON.stringify(rowsBad).slice(0,3000)); } }
-  strokeLog.push(pct());
-});
-console.log('clean% after each squeegee stroke:', strokeLog.join(', '));
-tick(100);
-snap('09_after_squeegee');
-report('after squeegee pass 1');
-
-
-// second full pass (overlapping) to catch leftovers, brushing remaining stains first
-if (S.finished) console.log('(level auto-finished at >=97% after pass 1; pass 2 runs on the finished level and is a no-op)');
-G.setTool('brush');
-for (const s of stains) { const [u, v] = s; drag([[u - 0.06, v], [u + 0.06, v], [u - 0.06, v + 0.02], [u + 0.06, v + 0.02], [u - 0.06, v - 0.02], [u + 0.06, v - 0.02]], 11); }
-G.setTool('spray');
-for (let v = 0.03; v <= 0.98; v += 0.08) drag([[0.02, v], [0.98, v]], 12);
-G.setTool('squeegee');
-cols.forEach((u) => drag([[u, -0.03], [u, 1.04]], 10));
-const cols2 = cols.map(u => u + bladeW * 0.42).filter(u => u < 1);
-cols2.forEach((u) => drag([[u, -0.03], [u, 1.04]], 10));
-tick(120);
-snap('12_after_pass2');
-report('after pass 2');
-console.log('done button visible:', doc.querySelector('.cw-done').classList.contains('show'), ' items:', JSON.stringify(S.items.map(i => [i.type, i.state])));
-console.log('vibrate calls:', vib.count, ' audio log:', JSON.stringify(win.__audioLog || {}));
-
-// ---- finish
-const before = G.save.coins;
-if (!S.finished) {
-  const btn = doc.querySelector('.cw-done');
-  if (btn.classList.contains('show')) btn.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-  else G.finish();
-}
-tick(45);
-tick(120);
-snap('14_finished');
-const res = doc.querySelector('.cw-cmp canvas');
-console.log('result shown:', !!res, ' stars:', doc.querySelectorAll('.cw-stars svg path[fill="#ffcf4a"]').length, ' coins', before, '->', G.save.coins, ' level saved', G.save.level);
-if (res) { tick(80); fs.writeFileSync(path.join(OUT, '15_result_compare.png'), backing(res).toBuffer('image/png')); }
-const saved = JSON.parse(win.localStorage.getItem('carpetwash.v1'));
-console.log('localStorage:', JSON.stringify(saved));
-
-// ---- next level, upgrades, collection, resize
-const nb = [...doc.querySelectorAll('.cw-btn')].find(b => b.textContent === '下一张地毯');
-nb && nb.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-tick(3);
-console.log('next level:', G.level, 'pattern', G.state.patternId, 'clean%', pct());
-snap('16_level2');
-G.save.coins += 500;
-doc.querySelectorAll('.cw-side')[0].dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-tick(2);
-const buy = doc.querySelector('.cw-ov .cw-row .cw-btn');
-buy && buy.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-console.log('upgrades after buy:', JSON.stringify(G.save.up), 'coins', G.save.coins);
-[...doc.querySelectorAll('.cw-ov .cw-btn')].find(b => b.textContent === '返回').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-doc.querySelectorAll('.cw-side')[1].dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-tick(2);
-console.log('collection text:', doc.querySelector('.cw-ov p').textContent);
-[...doc.querySelectorAll('.cw-ov .cw-btn')].find(b => b.textContent === '返回').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-G.setTool('squeegee');
-drag([[0.3, 0.05], [0.3, 0.6]], 10, { snapAt: { k: 1, f: 0.7, name: '17_wide_squeegee_dry' } });
-win.innerWidth = 360; win.innerHeight = 700; win.dispatchEvent(new win.Event('resize')); tick(3);
-snap('18_resized');
-console.log('after resize layout', JSON.stringify(L()));
-
-// ---- level 2: spray + squeegee only (no brush) -> stains remain -> '完成' button path
-{
-  G.setTool('spray');
-  for (let v = 0.02; v <= 0.99; v += 0.035) drag([[0.01, v], [0.99, v]], 12);
-  G.setTool('squeegee');
-  const bw = (sqHalf() * 2) / L().cw;
-  for (let u = bw * 0.4; u < 1 + bw * 0.3; u += bw * 0.8) drag([[Math.min(u, 1 - bw * 0.3), -0.03], [Math.min(u, 1 - bw * 0.3), 1.04]], 10);
-  tick(30);
-  snap('19_level2_no_brush');
-  console.log('[level2 no brush] clean%', pct(), ' done button shown:', doc.querySelector('.cw-done').classList.contains('show'), ' finished:', G.state.finished);
-  const btn = doc.querySelector('.cw-done');
-  if (btn.classList.contains('show') && !G.state.finished) { btn.dispatchEvent(new win.MouseEvent('click', { bubbles: true })); tick(200); console.log('after 完成: result shown', !!doc.querySelector('.cw-cmp'), 'level saved', G.save.level); }
-  const nb2 = [...doc.querySelectorAll('.cw-btn')].find(b => b.textContent === '下一张地毯');
-  nb2 && nb2.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+// ---------------------------------------------------------------- page
+let G, canvas, audioLog;
+const $ = (s) => document.querySelector(s), $$ = (s) => document.querySelectorAll(s);
+function open(saveObj, size) {
+  let s = 987654321; Math.random = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+  createWindow({ width: size ? size[0] : 390, height: size ? size[1] : 844, dpr: 2, storage: saveObj ? { [KEY]: JSON.stringify(saveObj) } : null, onError: (e, w) => oops('exception in ' + w, e) });
+  for (const f of ['patterns', 'audio', 'sim', 'game']) { try { loadScript(path.join(ROOT, 'src/' + f + '.js')); } catch (e) { oops('loading ' + f + '.js', e); } }
+  // spy on the audio calls (the module itself stays silent: there is no AudioContext here)
+  audioLog = {}; const A = window.CarpetAudio;
+  if (A) for (const k of Object.keys(A)) if (typeof A[k] === 'function') { const f = A[k]; A[k] = function (...a) { const l = audioLog[k] || (audioLog[k] = { n: 0, max: [], nan: false }); l.n++; a.forEach((v, i) => { if (typeof v === 'number') { if (!Number.isFinite(v)) l.nan = true; l.max[i] = Math.max(l.max[i] === undefined ? -1e9 : l.max[i], v); } }); return f.apply(A, a); }; }
+  window.CarpetGame.start(document.getElementById('app'));
+  G = window.CarpetGame.debug; canvas = $('.cw-canvas');
   tick(3);
-  console.log('level now', G.level, 'pattern', G.state.patternId, 'items', G.state.items.length, 'stains>0.4 cells', [...G.state.stain].filter(x => x > 0.4).length);
-  snap('20_level3_start');
 }
-// perf estimate of one frame (sim + overlay rebuild + render) with full dirty rows
-G.setTool('spray');
-ev('pointerdown', cx(0.5), cy(0.5));
-const tp = Date.now(); for (let k = 0; k < 30; k++) { ev('pointermove', cx(0.5 + 0.2 * Math.sin(k / 3)), cy(0.5)); tick(1); } const per = (Date.now() - tp) / 30;
-ev('pointerup', cx(0.5), cy(0.5)); tick(1);
-console.log('avg frame (node, napi canvas, spraying):', per.toFixed(1), 'ms');
+const tick = (n) => { for (let k = 0; k < n; k++) { advance(FRAME); watch(); } };
+const secs = (s) => tick(Math.round(s * 60));
+// invariants that must hold on every single frame
+const inv = { autoFinish: 0, doneEarly: 0, allowFinish: false, bad: 0 };
+function watch() {
+  const S = G && G.state; if (!S) return;
+  if ((S.finished || $('.cw-cmp')) && !inv.allowFinish) inv.autoFinish++;
+  if (S.clean < 0.9 && shownDone() && !ptr.down) inv.doneEarly++;
+  if (!Number.isFinite(S.clean) || S.clean < -1e-6 || S.clean > 1 + 1e-6) inv.bad++;
+}
+const shownDone = () => { const b = $('.cw-done'); return !!b && b.classList.contains('show'); };
+const L = () => G.layout, cssX = (x) => L().cx + x * L().sx, cssY = (y) => L().cy + y * L().sy;   // cells -> css px
+const ptr = { down: false };
+function pev(type, x, y, id) { canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true, pointerId: id == null ? 1 : id, pointerType: 'touch' })); if (id == null || id === 1) ptr.down = type !== 'pointerup' && (ptr.down || type === 'pointerdown'); }
+const click = (b) => { if (!b) return false; b.click(); return true; };
+const button = (text) => $$('button').find(b => b.textContent.replace(/\s/g, '').includes(text));
+const pct = () => G.cleanPercent();
+const stored = () => JSON.parse(localStorage.getItem(KEY));
+const hintText = () => { const h = $('.cw-hint'); return h.classList.contains('show') ? h.textContent : ''; };
+function skipCards() {   // tutorial and "new kind of dirt" cards
+  for (let k = 0; k < 9 && $('.cw-tut'); k++) { $('.cw-tut').click(); tick(1); }
+  for (let k = 0; k < 4 && $('.cw-ov') && button('开始洗'); k++) { button('开始洗').click(); tick(1); }
+}
 
-// debug.stroke helper
-{ const b4 = pct(); G.stroke([[0.5, 0.1], [0.5, 0.2], [0.5, 0.3], [0.5, 0.4]], 'spray'); G.stroke([[0.5, 0.05], [0.5, 0.2], [0.5, 0.35], [0.5, 0.5]], 'squeegee'); console.log('debug.stroke spray+squeegee: clean%', b4, '->', pct()); }
-console.log('\nERRORS:', errors.length ? errors : 'none');
-process.exit(errors.length ? 1 : 0);
+// ---------------------------------------------------------------- pictures
+const shots = [];
+function snap(name, label, src) {
+  if (!src) { G.render(); }
+  const b = src || backing(canvas), o = createCanvas(b.width, b.height), x = o.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, b.height); g.addColorStop(0, '#f3fbfc'); g.addColorStop(1, '#e2f3f5');
+  x.fillStyle = g; x.fillRect(0, 0, b.width, b.height); x.drawImage(b, 0, 0);
+  fs.writeFileSync(path.join(OUT, name + '.png'), o.toBuffer('image/png')); shots.push([o, label || name]);
+}
+function contactSheet() {
+  const w = 300, cols = 6, rows = Math.ceil(shots.length / cols), h = Math.round(w * 844 / 390) + 26, c = createCanvas(cols * (w + 8) + 8, rows * (h + 8) + 8), x = c.getContext('2d');
+  x.fillStyle = '#2b3a40'; x.fillRect(0, 0, c.width, c.height); x.font = '16px sans-serif'; x.textBaseline = 'middle';
+  shots.forEach(([o, l], k) => { const px = 8 + (k % cols) * (w + 8), py = 8 + ((k / cols) | 0) * (h + 8), s = Math.min(w / o.width, (h - 26) / o.height); x.fillStyle = '#fff'; x.fillText(l, px + 2, py + 13); x.drawImage(o, px, py + 26, o.width * s, o.height * s); });
+  const f = path.join(OUT, (typeof arg.sheet === 'string' ? arg.sheet : 'contact_sheet') + '.png'); fs.writeFileSync(f, c.toBuffer('image/png')); console.log('contact sheet', f);
+}
+
+// ---------------------------------------------------------------- a player: the bot of balance.js, but its hands are pointer events
+class Player extends Bot {
+  constructor() {
+    super(null); this.attach(G.state, 77);
+    const u = G.save.up; this.sprayR = (19 + 3.5 * u.spray) / L().sx; this.brushR = (24 + 4.5 * u.brush) / L().sx; this.half = (44 + 11 * u.squeegee) / L().sx;
+    this.onShot = null; canvas.muted = true;
+  }
+  take(t) { if (this.tool !== t) { if (this.tool) this.wait(0.6); this.tool = t; } if (G.tool !== t) $$('.cw-tool')[{ spray: 0, brush: 1, squeegee: 2 }[t]].click(); }
+  frame() { tick(1); this.t += 1 / 60; this.f++; if (this.f % 6 === 0) this.look(); if (this.onShot) this.onShot(this); }
+  look() { const c = this.s.clean; if (c > this.best) this.best = c; return c; }
+  down(tool, x, y) { this.last = [cssX(x), cssY(y)]; pev('pointerdown', cssX(x), cssY(y)); }
+  move(tool, seg) { for (let j = 1; j < seg.length; j++) { this.last = [cssX(seg[j][0]), cssY(seg[j][1])]; pev('pointermove', this.last[0], this.last[1]); } }
+  up() { pev('pointerup', this.last[0], this.last[1]); }
+}
+const paint = () => { canvas.muted = false; G.state.rowDirty.fill(1); G.state.dMin = 0; G.state.dMax = G.state.gh - 1; };
+const sum = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; };
+const dirtKeys = ['surf', 'deep', 'stain', 'crust', 'loose'];
+const dirtSums = () => dirtKeys.map(k => sum(G.state[k]));
+
+// centre of what a tool changed, in cells
+function centre(before, after, abs) { const w = G.state.gw; let m = 0, x = 0, y = 0; for (let i = 0; i < before.length; i++) { const d = abs ? Math.abs(after[i] - before[i]) : Math.max(0, after[i] - before[i]); m += d; x += d * (i % w + 0.5); y += d * ((i / w | 0) + 0.5); } return m > 0 ? [x / m, y / m, m] : [NaN, NaN, 0]; }
+
+// ================================================================ 1. dirty carpets, one per level
+if (want('shots')) {
+  section('脏地毯外观（第 ' + SHOTS.join('、') + ' 关）');
+  open({ level: 1, tut: true, tut2: true, seen: { oil: true, crust: true } });
+  inv.allowFinish = false;
+  for (const lv of SHOTS) {
+    if (G.gotoLevel) G.gotoLevel(lv); else open({ level: lv, tut: true, tut2: true, seen: { oil: true, crust: true } });
+    tick(2); const S = G.state;
+    check(G.level === lv && S.clean < 0.02, `第${lv}关 开局是全脏的`, `干净 ${pct()}%`);
+    const p = window.CarpetSim.params(lv); let oil = 0; for (let i = 0; i < S.stain.length; i++) if (S.kind[i] === 2 && S.stain[i] > 0.1) oil++;
+    check(!!p.oil === oil > 0, `第${lv}关 油渍与 params 一致`, `params.oil=${p.oil} 油渍格=${oil}`);
+    check(!!p.crust === sum(S.crust) > 0, `第${lv}关 干泥块与 params 一致`, `params.crust=${p.crust} 泥块=${sum(S.crust).toFixed(0)}`);
+    check((lv >= 3) === (oil > 0) && (lv >= 5) === (sum(S.crust) > 0), `第${lv}关 油渍从第3张、泥块从第5张出现`, '');
+    snap('dirty_L' + String(lv).padStart(2, '0'), 'L' + lv + ' dirty');
+  }
+}
+
+// ================================================================ 2. new player, all rules on level 1
+if (want('rules')) {
+  section('新玩家：引导');
+  open(null);
+  check(G.level === 1 && G.save.coins === 0, '全新存档从第 1 张开始', '');
+  check(!!$('.cw-tut'), '第一次打开有引导', $('.cw-tut') ? $('.cw-tut h3').textContent : '没有');
+  { // the carpet must not react while the tutorial is up
+    const a = dirtSums().join(); pev('pointerdown', cssX(80), cssY(100)); tick(10); pev('pointerup', cssX(80), cssY(100)); check(a === dirtSums().join(), '引导没关时不能洗', '');
+  }
+  let n = 0; while ($('.cw-tut') && n < 12) { $('.cw-tut').click(); n++; tick(2); }
+  check(!$('.cw-tut') && !$('.cw-tutbg') && G.save.tut, '引导能点完', n + ' 步'); check(G.tool === 'spray', '引导后默认喷枪', G.tool);
+  snap('00_start', 'start');
+
+  section('触点与多指');
+  {
+    const S = G.state, at = [Math.round(S.gw * 0.4) + 0.5, Math.round(S.gh * 0.3) + 0.5];
+    let b = S.soak.slice(); G.setTool('spray'); pev('pointerdown', cssX(at[0]), cssY(at[1])); tick(8);
+    let c = centre(b, S.soak); check(Math.hypot(c[0] - at[0], c[1] - at[1]) < 1.5, '喷枪落点 = 手指触点', `偏差 ${(c[0] - at[0]).toFixed(2)},${(c[1] - at[1]).toFixed(2)} 格`);
+    const second = [S.gw * 0.8, S.gh * 0.8]; b = S.soak.slice();
+    pev('pointerdown', cssX(second[0]), cssY(second[1]), 2); pev('pointermove', cssX(second[0] - 20), cssY(second[1]), 2); tick(6);
+    c = centre(b, S.soak); check(!(c[2] > 0) || Math.hypot(c[0] - at[0], c[1] - at[1]) < 2.5, '第二根手指被忽略', '');
+    pev('pointerup', cssX(second[0]), cssY(second[1]), 2); b = S.soak.slice();
+    pev('pointermove', cssX(at[0]), cssY(at[1] + 30)); tick(4); check(centre(b, S.soak)[2] > 0, '第二根手指抬起不打断第一根', ''); pev('pointermove', cssX(at[0]), cssY(at[1]));
+    tick(60); pev('pointerup', cssX(at[0]), cssY(at[1])); tick(2);
+    b = S.surf.slice(); tick(30); check(centre(b, S.surf, true)[2] === 0, '抬手后喷枪停', '');
+    // brush: foam appears around the finger
+    G.setTool('brush'); b = S.foam.slice(); pev('pointerdown', cssX(at[0]), cssY(at[1]));
+    for (let k = 1; k <= 24; k++) { pev('pointermove', cssX(at[0] + 3 * Math.sin(k * Math.PI / 3)), cssY(at[1])); tick(1); }
+    c = centre(b, S.foam); check(c[2] > 1 && Math.hypot(c[0] - at[0], c[1] - at[1]) < 2.5, '冲透的地方刷子起泡，且在触点上', `泡沫量 ${c[2].toFixed(1)} 偏差 ${(c[0] - at[0]).toFixed(2)},${(c[1] - at[1]).toFixed(2)}`);
+    pev('pointerup', cssX(at[0]), cssY(at[1])); tick(1);
+    G.setTool('squeegee'); pev('pointerdown', cssX(60), cssY(60)); tick(1); pev('pointermove', cssX(66), cssY(90)); tick(2);
+    check(Math.hypot(S.blade.x - 66, S.blade.y - 90) < 0.6, '刮板中心 = 手指触点', `${S.blade.x.toFixed(2)},${S.blade.y.toFixed(2)}`);
+    pev('pointerup', cssX(66), cssY(90)); tick(2);
+  }
+
+  section('干着刷、没冲就刮：没有用，并有提示');
+  {
+    const S = G.state; G.setTool('brush');
+    const y = S.gh * 0.75, dry = dirtSums(); let foam = 0, seen = '';
+    pev('pointerdown', cssX(20), cssY(y)); for (let k = 0; k < 120; k++) { pev('pointermove', cssX(S.gw / 2 + S.gw * 0.35 * Math.sin(k / 8)), cssY(y)); tick(1); if (hintText()) seen = hintText(); }
+    pev('pointerup', cssX(20), cssY(y)); tick(1);
+    for (let x = 30; x < S.gw - 30; x++) foam = Math.max(foam, S.foam[(y | 0) * S.gw + x]);
+    check(foam < 0.1, '干地毯刷不起泡', 'foam=' + foam.toFixed(2)); check(/干|冲/.test(seen), '干刷时提示先冲透', seen || '没有提示');
+    const deepDrop = 1 - dirtSums()[1] / dry[1]; check(deepDrop < 0.02, '干刷几乎洗不掉深层脏', (deepDrop * 100).toFixed(2) + '%');
+    secs(6);
+  }
+
+  section('洗到 90%：不会自动过关');
+  inv.allowFinish = false;
+  const save0 = JSON.stringify(stored()), coins0 = G.save.coins, p = new Player(); let doneAt = null;
+  p.onShot = (b) => { if (doneAt == null && shownDone()) doneAt = b.s.clean; };
+  const early = $('.cw-done'); click(early); tick(2); check(!G.state.finished, '不到 90% 时点收工位置无效', pct() + '%');
+  strategies[5](p); console.log(`  一轮后 ${pct()}%  ${p.t.toFixed(0)}s`);
+  check(p.s.clean < 0.9, '第 1 张认真洗一轮也还没到 90%', pct() + '%');
+  washUntil(p, 0.9);
+  check(p.s.clean >= 0.9, '真人洗法能洗到 90%', `${pct()}%  ${p.t.toFixed(0)}s`);
+  tick(12); check(shownDone(), '到 90% 才出现收工按钮', $('.cw-done').textContent + ' 首次出现时 ' + (doneAt == null ? '-' : (doneAt * 100).toFixed(1) + '%'));
+  secs(12); check(!G.state.finished && !$('.cw-cmp'), '到 90% 放着 12 秒也不自动过关', pct() + '%');
+  paint(); snap('10_L1_90', 'L1 >=90%');
+  click($('.cw-find')); tick(20); snap('11_hotspots', 'find dirt'); check(!!G.state.spots || !window.CarpetSim.hotspots(G.state, 5).length, '「找脏处」会圈出来', (G.state.spots ? G.state.spots.list.length : 0) + ' 处');
+  secs(3); check(!G.state.spots, '圈会自己消失', '');
+
+  section('收工：剩下的脏不替玩家清掉');
+  const dirt1 = dirtSums(), items0 = G.save.coins; inv.allowFinish = true;
+  const expect = G.state.clean >= 0.99 ? 3 : G.state.clean >= 0.95 ? 2 : 1;
+  click($('.cw-done')); tick(1); check(G.state.finished, '点收工进入结算', ''); secs(3);
+  const dirt2 = dirtSums(); check(dirt1.every((v, k) => Math.abs(v - dirt2[k]) < 1e-3 * Math.max(1, v)), '收工前后剩余的脏完全一样', dirtKeys.map((k, i) => `${k} ${dirt1[i].toFixed(1)}→${dirt2[i].toFixed(1)}`).join(' '));
+  check(!!$('.cw-cmp canvas'), '出现结算卡（前后对比）', $('.cw-card h2') ? $('.cw-card h2').textContent : '没有');
+  const lit = () => $$('.cw-stars svg path[fill="#ffcf4a"]').length;
+  check(lit() === expect, '星数按干净度给', `${pct()}% → ${lit()} 星，应 ${expect}`);
+  { const t = $('.cw-stats').textContent, shown = parseFloat((/干净度\s*([\d.]+)/.exec(t) || [])[1]); check(Math.abs(shown - G.state.clean * 100) < 0.11, '结算卡干净度属实', t); }
+  if ($('.cw-cmp canvas')) { secs(3); snap('12_result', 'result', backing($('.cw-cmp canvas'))); }
+  check(G.save.coins === items0, '1–2 星时还没付金币', `${items0} → ${G.save.coins}`);
+
+  section('再洗一会儿 → 继续洗到 99%');
+  if (expect < 3) {
+    check(!!button('再洗一会儿'), '有「再洗一会儿」', ''); click(button('再洗一会儿')); tick(3); inv.allowFinish = false;
+    check(!$('.cw-ov') && !G.state.finished && G.level === 1, '回到同一张地毯', '第 ' + G.level + ' 张');
+    check(G.save.coins === items0 && stored().coins === items0 && stored().level === 1, '回来继续洗不付金币、不跳关', `存档 ${JSON.stringify({ c: stored().coins, l: stored().level })}`);
+    check(Math.abs(dirtSums()[1] - dirt1[1]) < 0.01 * Math.max(1, dirt1[1]), '回来时脏没变', '');
+    check(shownDone(), '回来后收工按钮还在', '');
+    canvas.muted = true; washUntil(p, 0.99);
+  }
+  check(p.s.clean >= 0.99, '能洗到 99%', `${pct()}%  共 ${p.t.toFixed(0)}s`);
+  secs(15); check(!G.state.finished && !$('.cw-cmp'), '99% 放着 15 秒也不自动过关', pct() + '%');
+  for (const k of dirtKeys.concat('water', 'waterDirt', 'foam')) G.state[k].fill(0);
+  secs(5); check(!G.state.finished && !$('.cw-cmp') && pct() >= 99.9, '100% 也不自动过关', pct() + '%');
+  paint(); snap('13_L1_clean', 'L1 100%');
+  const before = G.save.coins; inv.allowFinish = true; click($('.cw-done')); secs(3);
+  const paid = +(/\+(\d+)/.exec($('.cw-stats').textContent) || [])[1];
+  check(lit() === 3, '99% 以上三颗星', lit() + ' 星');
+  check(!button('再洗一会儿'), '三星后没有「再洗一会儿」', '');
+  const nextBtn = button('下一张地毯'); click(nextBtn); click(nextBtn); tick(3); inv.allowFinish = false;
+  check(G.save.coins === before + paid, '金币只付一次', `${before} + ${paid} → ${G.save.coins}（连点两下）`);
+  check(G.level === 2 && G.state.level === 2 && G.state.clean < 0.02, '进入第 2 张，全新的脏地毯', `第 ${G.level} 张 ${pct()}%`);
+  check(stored().coins === G.save.coins && stored().level === 2 && stored().best['1'] === 3 && stored().cleaned === 1, '存档写对了', JSON.stringify(stored()));
+  check(save0 !== JSON.stringify(stored()), '存档有更新', '');
+
+  section('升级、收藏、静音');
+  {
+    G.save.coins = 1000; const S = G.state; let R0 = null;
+    const [up, book] = [$$('.cw-side')[0], $$('.cw-side')[1]];
+    up.click(); tick(1); const rows = $$('.cw-ov .cw-row .cw-btn'); check(rows.length === 3, '升级页有三种工具', '');
+    const b4 = JSON.stringify(G.save.up); rows[0].click(); rows[0].click(); tick(1);
+    check(G.save.up.squeegee >= 1 && G.save.coins < 1000, '能买升级', `${b4} → ${JSON.stringify(G.save.up)} 剩 ${G.save.coins}`);
+    check(stored().up.squeegee === G.save.up.squeegee && stored().coins === G.save.coins, '升级存档', '');
+    button('返回').click(); tick(1); check(!$('.cw-ov'), '升级页能关', '');
+    G.setTool('squeegee'); pev('pointerdown', cssX(60), cssY(60)); tick(1); pev('pointermove', cssX(60), cssY(80)); tick(1); R0 = S.blade.half * L().sx; pev('pointerup', cssX(60), cssY(80)); tick(1);
+    check(Math.abs(R0 - (44 + 11 * G.save.up.squeegee)) < 1, '刮板真的变宽了', R0.toFixed(1) + ' css px');
+    G.save.coins = 0; up.click(); tick(1); check($$('.cw-ov .cw-row .cw-btn').every(b => b.disabled), '没钱时不能买', ''); button('返回').click(); tick(1);
+    book.click(); tick(1); check(/洗净地毯 1 张/.test($('.cw-ov').textContent), '收藏册', $('.cw-ov p').textContent); check($$('.cw-cell').length === 9, '收藏册九格', ''); button('返回').click(); tick(1);
+    const m = $('.cw-ibtn'); m.click(); tick(1); check(G.save.muted && stored().muted, '静音开关', ''); m.click(); tick(1); check(!G.save.muted, '取消静音', '');
+  }
+
+  section('转屏 / 改尺寸');
+  {
+    const S = G.state; G.setTool('spray'); pev('pointerdown', cssX(80), cssY(80)); tick(10);
+    window.innerWidth = 360; window.innerHeight = 640; window.dispatchEvent(new Event('resize')); tick(3); pev('pointerup', cssX(80), cssY(80)); tick(2);
+    check(G.state === S && S.clean >= 0, '改尺寸不丢进度', ''); check(L().cx >= 0 && L().cx + L().cw <= 360 && L().cy + L().ch <= 640, '地毯还在屏幕里', JSON.stringify(L()));
+    const at = [120.5, 200.5], b = S.soak.slice(); pev('pointerdown', cssX(at[0]), cssY(at[1])); tick(6); pev('pointerup', cssX(at[0]), cssY(at[1]));
+    const c = centre(b, S.soak); check(Math.hypot(c[0] - at[0], c[1] - at[1]) < 1.5, '改尺寸后触点仍准', `偏差 ${(c[0] - at[0]).toFixed(2)},${(c[1] - at[1]).toFixed(2)}`);
+    snap('14_resized', 'resized 360x640');
+  }
+  check(inv.autoFinish === 0, '全程没有一帧自动过关', inv.autoFinish + ' 帧'); check(inv.doneEarly === 0, '低于 90% 时从不显示收工', inv.doneEarly + ' 帧'); check(inv.bad === 0, '干净度始终在 0–1', inv.bad + ' 帧');
+  check(Object.values(audioLog).every(l => !l.nan), '声音参数没有 NaN', Object.entries(audioLog).map(([k, l]) => `${k}×${l.n}`).join(' '));
+  check(['spray', 'scrub', 'squeegee', 'section', 'drain', 'reveal', 'win'].every(k => audioLog[k] && audioLog[k].n), '各种声音都触发过', '');
+}
+function washUntil(p, target) { const mem = {}; let last = 0; for (let k = 0; k < 40 && p.s.clean < target && p.t < 600; k++) { strategies.round(p, mem); mem.stuck = p.s.clean - last < 0.002; last = p.s.clean; } }
+
+// ================================================================ 3. pictures of every round
+if (want('wash')) {
+  section(`第 ${STAGE_LEVEL} 关逐轮画面`);
+  const u = Math.min(4, Math.floor((STAGE_LEVEL - 1) / 4));
+  open({ level: STAGE_LEVEL, tut: true, tut2: true, up: { squeegee: u, spray: u, brush: u } });
+  const pr = window.CarpetSim.params(STAGE_LEVEL), card = $('.cw-ov');
+  check(!!card === (!!pr.oil || !!pr.crust), '第一次遇到油渍/泥块有说明卡', card ? card.textContent.slice(0, 40) : '没有'); skipCards(); check(!$('.cw-ov'), '说明卡能关', '');
+  inv.allowFinish = false; inv.autoFinish = 0;
+  const S = G.state, p = new Player(); let k = 0;
+  const shot = (l) => { paint(); snap(`stage_L${STAGE_LEVEL}_${String(k++).padStart(2, '0')}_${l}`, `L${STAGE_LEVEL} ${l} ${pct()}%`); canvas.muted = true; };
+  shot('start');
+  // one picture in the middle of each kind of stroke, tool visible
+  const mid = (tool, sec) => { const t0 = p.t; let done = false; p.onShot = () => { if (!done && ptr.down && G.tool === tool && p.t - t0 > sec) { done = true; shot(tool + '_mid'); } }; };
+  p.beginRound(); mid('spray', 4); p.sprayAll(); shot('r1_sprayed'); mid('brush', 6); p.brushAll(2); shot('r1_brushed'); mid('spray', 4); p.sprayAll(); shot('r1_rinsed'); mid('squeegee', 2.2); p.squeegeeAll(); p.onShot = null; p.endRound(); shot('r1_scraped');
+  let r = 1; while (S.clean < 0.99 && p.t < 480 && r < 12) { r++; strategies.round(p, {}); shot('r' + r); }
+  console.log('  ' + p.log.map(l => `轮${l.round} ${(l.clean * 100).toFixed(1)}% 水黑度${l.dark.toFixed(2)} ${l.t.toFixed(0)}s`).join(' | '));
+  check(S.clean >= 0.99, `第${STAGE_LEVEL}关能洗到 99%`, `${pct()}%  ${p.t.toFixed(0)}s  ${r} 轮`); check(inv.autoFinish === 0, '没有自动过关', '');
+  check(p.log.length < 2 || p.log[p.log.length - 1].dark < p.log[0].dark * 0.6, '刮出的水越来越清', p.log.map(l => l.dark.toFixed(2)).join(' → '));
+  inv.allowFinish = true; click($('.cw-done')); secs(5); if ($('.cw-cmp canvas')) snap(`stage_L${STAGE_LEVEL}_${String(k++).padStart(2, '0')}_result`, `L${STAGE_LEVEL} result`, backing($('.cw-cmp canvas')));
+  canvas.muted = false; inv.allowFinish = false;
+}
+
+// ================================================================ 4. old save + frame cost
+if (want('save')) {
+  section('第一版的旧存档');
+  const old = { level: 7, coins: 312, up: { squeegee: 2, spray: 1, brush: 0 }, best: { 1: 3 }, items: { coin: 2 }, tut: true, muted: false, cleaned: 6 };
+  open(old); const s = G.save;
+  check(G.level === 7 && s.level === 7, '关卡保留', '第 ' + G.level + ' 张');
+  for (const k in old) check(JSON.stringify(s[k]) === JSON.stringify(old[k]), '保留 ' + k, JSON.stringify(s[k]));
+  skipCards(); check(!$('.cw-tut') && !$('.cw-ov'), '新引导/说明能关掉', '');
+  { const at = [80.5, 100.5], b = G.state.soak.slice(); G.setTool('spray'); pev('pointerdown', cssX(at[0]), cssY(at[1])); tick(10); pev('pointerup', cssX(at[0]), cssY(at[1])); tick(1); check(centre(b, G.state.soak)[2] > 0, '旧存档能接着洗', ''); }
+  for (const k in old) check(JSON.stringify(stored()[k]) === JSON.stringify(old[k]), '写回后仍保留 ' + k, JSON.stringify(stored()[k]));
+  for (const [name, bad] of [['坏 JSON', '{oops'], ['null', 'null'], ['乱类型', '{"level":"x","coins":-5,"up":null,"best":3}']]) {
+    createWindow({ storage: { [KEY]: bad }, onError: (e, w) => oops('exception in ' + w, e) }); for (const f of ['patterns', 'audio', 'sim', 'game']) loadScript(path.join(ROOT, 'src/' + f + '.js'));
+    try { window.CarpetGame.start(document.getElementById('app')); G = window.CarpetGame.debug; canvas = $('.cw-canvas'); tick(2); check(G.level === 1 && G.save.coins === 0, `存档是${name}也能开`, ''); } catch (e) { oops('坏存档 ' + name, e); }
+  }
+
+  section('每帧耗时（node，仅供参考）');
+  open({ level: 8, tut: true, tut2: true, seen: { oil: true, crust: true } });
+  const t = () => Number(process.hrtime.bigint()) / 1e6;
+  for (const tool of ['spray', 'brush', 'squeegee']) {
+    canvas.muted = true; G.setTool(tool); pev('pointerdown', cssX(40), cssY(60)); let worst = 0; const t0 = t();
+    for (let k = 0; k < 120; k++) { pev('pointermove', cssX(G.state.gw / 2 + G.state.gw * 0.4 * Math.sin(k / 9)), cssY(60 + k * 1.5)); const a = t(); tick(1); worst = Math.max(worst, t() - a); }
+    const per = (t() - t0) / 120; pev('pointerup', cssX(40), cssY(60)); tick(1);
+    console.log(`  ${tool.padEnd(8)} 平均 ${per.toFixed(1)} ms  最慢 ${worst.toFixed(1)} ms（计算 + 叠层，不含贴到主画布）`);
+    check(per < 12, `${tool} 每帧计算 < 12 ms`, per.toFixed(1) + ' ms');
+  }
+}
+
+if (arg.sheet) contactSheet();
+console.error = cerr;
+console.log(`\n${passed} 项通过，${fails.length} 项失败`); if (fails.length) console.log(fails.map(f => '  ✗ ' + f).join('\n'));
+process.exit(fails.length ? 1 : 0);

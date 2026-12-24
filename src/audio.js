@@ -13,11 +13,15 @@
   var MAX_VOICES = 8;        // one-shot polyphony
   var MAX_BLIPS = 6;         // foam bubble blips / squelches (separate pool)
   var POP_MIN_GAP = 0.04;    // s  -> max 25 pops/s
+  var CRACK_MIN_GAP = 0.05;  // s
+  var DRAIN_MIN_GAP = 0.15;  // s
+  var SECTION_GAP = 0.09;    // s, sections finished together ring one after the other
+  var PARAM_GAP = 0.03;      // s, continuous voices retune at most ~30x/s
 
   var ctx = null, master = null, comp = null, dry = null, wet = null;
   var bufWhite = null, bufBrown = null, bufFlutter = null, bufCrackle = null;
   var muted = false;
-  var voices = 0, blips = 0, lastPop = -1;
+  var voices = 0, blips = 0, lastPop = -1, lastCrack = -1, lastDrain = -1, lastSection = -1;
 
   // ---------------------------------------------------------------- helpers
   function safe(fn) {
@@ -203,7 +207,18 @@
     return d > 0 && d < 0.25 ? d : 1 / 60;
   };
 
-  // ---- spray: high-pressure jet hiss + droplet splatter
+  // Per-frame gate: true only when one of the three control values really moved
+  // since it was last applied (and not more often than PARAM_GAP).
+  function changed(n, a, b, c) {
+    if (Math.abs(n.pa - a) < 0.01 && Math.abs(n.pb - b) < 0.01 && Math.abs(n.pc - c) < 0.01) return false;
+    var t = ctx.currentTime;
+    if (n.pt >= 0 && t - n.pt < PARAM_GAP) return false;   // the next frame picks it up
+    n.pa = a; n.pb = b; n.pc = c; n.pt = t; n.quiet = false;
+    return true;
+  }
+  function gateReset(n, quiet) { n.pa = n.pb = n.pc = n.pt = -1; n.quiet = !!quiet; }
+
+  // ---- spray: high-pressure jet hiss + droplet splatter; muddy churn while dirt lifts
   var sprayV = new Continuous(function () {
     var n = { srcs: [] };
     var hiss = loopSrc(bufWhite, 1);
@@ -229,32 +244,48 @@
     var crkG = ctx.createGain(); crkG.gain.value = 0;
     crk.connect(crkHp); crkHp.connect(crkLp); crkLp.connect(crkG);
 
+    // mud: thick low churn, only heard while dirt is coming out of the pile
+    var mud = loopSrc(bufBrown, 1.2);
+    var mudLp = ctx.createBiquadFilter(); mudLp.type = 'lowpass'; mudLp.frequency.value = 620; mudLp.Q.value = 5;
+    var mudMod = loopSrc(bufFlutter, 0.3);      // ~7 Hz random wobble
+    var mudModD = ctx.createGain(); mudModD.gain.value = 220;
+    mudMod.connect(mudModD); mudModD.connect(mudLp.frequency);
+    var mudG = ctx.createGain(); mudG.gain.value = 0;
+    var mudHp = ctx.createBiquadFilter(); mudHp.type = 'highpass'; mudHp.frequency.value = 220; // phone speakers waste anything lower
+    mud.connect(mudHp); mudHp.connect(mudLp); mudLp.connect(mudG);
+
     var vol = ctx.createGain(); vol.gain.value = 0;
-    flutterGain.connect(vol); crkG.connect(vol);
+    flutterGain.connect(vol); crkG.connect(vol); mudG.connect(vol);
     n.out = vol; out(vol, 0.25);
-    [hiss, flut, body, crk].forEach(function (s) { startLoop(s); n.srcs.push(s); });
-    n.vol = vol; n.bp = bp; n.shelf = shelf; n.crkG = crkG; n.bodyG = bodyG; n.last = -1;
+    [hiss, flut, body, crk, mud, mudMod].forEach(function (s) { startLoop(s); n.srcs.push(s); });
+    n.vol = vol; n.hp = hp; n.bp = bp; n.shelf = shelf; n.crkG = crkG;
+    n.bodyBp = bodyBp; n.bodyG = bodyG; n.mudG = mudG;
+    gateReset(n);
     return n;
   });
 
-  function spray(intensity) {
+  // load 0..1: how much dirt is being flushed out right now. 0 = crisp and airy, 1 = heavy and muddy
+  function spray(intensity, load) {
     if (!ready()) return;
-    var i = clamp01(intensity);
+    var i = clamp01(intensity), m = clamp01(load);
     if (i <= 0.001) {
-      if (sprayV.nodes && sprayV.nodes.last !== 0) { setT(sprayV.nodes.vol.gain, 0, 0.08); sprayV.nodes.last = 0; }
+      if (sprayV.nodes && !sprayV.nodes.quiet) { setT(sprayV.nodes.vol.gain, 0, 0.08); gateReset(sprayV.nodes, true); }
       sprayV.active(false); return;
     }
     var n = sprayV.ensure(); sprayV.active(true);
-    if (Math.abs(n.last - i) < 0.01) return;  // cheap when called 60×/s with same value
-    n.last = i;
+    if (!changed(n, i, m, 0)) return;  // cheap when called 60×/s with same value
+    var c = 1 - m;
     setT(n.vol.gain, 0.08 + 0.32 * i, 0.06);
-    setT(n.bp.frequency, 2200 + 2600 * i, 0.08);
-    setT(n.shelf.frequency, 4200 + 3800 * i, 0.08);
-    setT(n.crkG.gain, 0.25 + 0.9 * i, 0.08);
-    setT(n.bodyG.gain, 0.45 - 0.15 * i, 0.1);
+    setT(n.hp.frequency, 350 + 750 * c, 0.12);
+    setT(n.bp.frequency, (2300 + 2900 * i) * (1 - 0.68 * m), 0.12);
+    setT(n.shelf.frequency, (4600 + 4600 * i) * (1 - 0.72 * m), 0.12);
+    setT(n.crkG.gain, (0.25 + 0.9 * i) * (1 - 0.75 * m), 0.1);
+    setT(n.bodyBp.frequency, 950 - 520 * m, 0.12);
+    setT(n.bodyG.gain, 0.42 - 0.15 * i + 0.75 * m, 0.12);
+    setT(n.mudG.gain, m * (1 + 0.9 * i), 0.12);
   }
 
-  // ---- scrub: bristles with tremolo + foam bubble blips
+  // ---- scrub: bristles with tremolo; dry = thin scratching, lathered = dense squish + bubble blips
   var scrubV = new Continuous(function () {
     var n = { srcs: [] };
     var src = loopSrc(bufWhite, 1.13);
@@ -276,12 +307,19 @@
     squish.connect(sqBp); sqBp.connect(sqG);
 
     src.connect(bp); bp.connect(lp); lp.connect(trem);
+    // dry bristle ticks: sparse grains, highpassed so they stay thin
+    var tick = loopSrc(bufCrackle, 1.6);
+    var tickHp = ctx.createBiquadFilter(); tickHp.type = 'highpass'; tickHp.frequency.value = 2600;
+    var tickG = ctx.createGain(); tickG.gain.value = 0;
+    tick.connect(tickHp); tickHp.connect(tickG); tickG.connect(trem);
+
     var vol = ctx.createGain(); vol.gain.value = 0;
     trem.connect(vol); sqG.connect(vol);
     n.out = vol; out(vol, 0.2);
     lfo.start(); n.srcs.push(lfo);
-    [src, flut, squish].forEach(function (s) { startLoop(s); n.srcs.push(s); });
-    n.vol = vol; n.bp = bp; n.lfo = lfo; n.last = -1;
+    [src, flut, squish, tick].forEach(function (s) { startLoop(s); n.srcs.push(s); });
+    n.vol = vol; n.bp = bp; n.lp = lp; n.lfo = lfo; n.lfoDepth = lfoDepth; n.sqBp = sqBp; n.sqG = sqG; n.tickG = tickG;
+    gateReset(n);
     return n;
   });
 
@@ -303,26 +341,35 @@
     o.start(t); o.stop(t + d + 0.02);
   }
 
-  function scrub(intensity) {
+  // lather 0..1: 0 = dry scratchy brushing, 1 = wet dense foam (default)
+  function scrub(intensity, lather) {
     if (!ready()) return;
-    var i = clamp01(intensity);
+    var i = clamp01(intensity), w = lather === undefined ? 1 : clamp01(lather);
     if (i <= 0.001) {
-      if (scrubV.nodes && scrubV.nodes.last !== 0) { setT(scrubV.nodes.vol.gain, 0, 0.07); scrubV.nodes.last = 0; }
+      if (scrubV.nodes && !scrubV.nodes.quiet) { setT(scrubV.nodes.vol.gain, 0, 0.07); gateReset(scrubV.nodes, true); }
       scrubV.active(false); scrubV.dt(); return;
     }
     var n = scrubV.ensure(); scrubV.active(true);
     var dt = scrubV.dt();
-    if (Math.abs(n.last - i) >= 0.01) {
-      n.last = i;
+    if (changed(n, i, w, 0)) {
+      var d = 1 - w;
       setT(n.vol.gain, 0.06 + 0.26 * i, 0.06);
-      setT(n.bp.frequency, 2300 + 1600 * i, 0.1);
-      setT(n.lfo.frequency, 10 + 4 * i, 0.15);
+      setT(n.bp.frequency, 2100 + 1500 * i + 1500 * d, 0.1);
+      setT(n.bp.Q, 0.8 + 0.9 * d, 0.1);
+      setT(n.lp.frequency, 5600 + 2200 * d, 0.1);
+      setT(n.lfo.frequency, 10 + 4 * i + 5 * d, 0.15);
+      setT(n.lfoDepth.gain, 0.35 + 0.2 * d, 0.1);
+      setT(n.sqBp.frequency, 420 + 200 * i, 0.12);
+      setT(n.sqG.gain, 3.2 * w, 0.12);
+      setT(n.tickG.gain, 1.6 * d, 0.1);
     }
-    var rate = 4 + 22 * i;   // bubbles per second
-    if (Math.random() < rate * dt) bubbleBlip(i);
+    if (w > 0.08) {
+      var rate = (5 + 27 * i) * w;   // bubbles per second
+      if (Math.random() < rate * dt) bubbleBlip(i * w);
+    }
   }
 
-  // ---- squeegee: wet rubber swish + gurgle + squelches
+  // ---- squeegee: wet rubber swish + silky top (clean water) + gurgle and squelches (black water)
   var squeegeeV = new Continuous(function () {
     var n = { srcs: [] };
     var src = loopSrc(bufWhite, 0.9);
@@ -337,22 +384,38 @@
     var gmodD = ctx.createGain(); gmodD.gain.value = 260;
     gmod.connect(gmodD); gmodD.connect(glp.frequency);
     var gG = ctx.createGain(); gG.gain.value = 0;
-    gsrc.connect(glp); glp.connect(gG);
+    var ghp = ctx.createBiquadFilter(); ghp.type = 'highpass'; ghp.frequency.value = 180; ghp.Q.value = 0.5;
+    gsrc.connect(ghp); ghp.connect(glp);
+    // sludge comes in lumps: random amplitude glugs, depth follows the dirt
+    var glug = ctx.createGain(); glug.gain.value = 1;
+    var glugMod = loopSrc(bufFlutter, 0.26);
+    var glugD = ctx.createGain(); glugD.gain.value = 0;
+    glugMod.connect(glugD); glugD.connect(glug.gain);
+    glp.connect(glug); glug.connect(gG);
+
+    // silk: airy top layer of a clean pull
+    var silk = loopSrc(bufWhite, 1.07);
+    var silkBp = ctx.createBiquadFilter(); silkBp.type = 'bandpass'; silkBp.frequency.value = 4200; silkBp.Q.value = 0.6;
+    var silkG = ctx.createGain(); silkG.gain.value = 0;
+    silk.connect(silkBp); silkBp.connect(silkG);
 
     var vol = ctx.createGain(); vol.gain.value = 1;
-    swG.connect(vol); gG.connect(vol);
+    swG.connect(vol); gG.connect(vol); silkG.connect(vol);
     n.out = vol; out(vol, 0.3);
-    [src, gsrc, gmod].forEach(function (s) { startLoop(s); n.srcs.push(s); });
-    n.swG = swG; n.bp = bp; n.gG = gG; n.glp = glp; n.ls = -1; n.lw = -1;
+    [src, gsrc, gmod, glugMod, silk].forEach(function (s) { startLoop(s); n.srcs.push(s); });
+    n.swG = swG; n.bp = bp; n.bp2 = bp2; n.gG = gG; n.glp = glp; n.gmodD = gmodD; n.glugD = glugD;
+    n.silkBp = silkBp; n.silkG = silkG;
+    gateReset(n);
     return n;
   });
 
-  function squelch(level) {
+  function squelch(level, dirt) {
     if (!ready() || muted || blips >= MAX_BLIPS) return;
     blips++;
-    var t = now(), d = rnd(0.07, 0.13);
+    var k = 1 - 0.4 * (dirt || 0);              // sludge: lower and slower
+    var t = now(), d = rnd(0.07, 0.13) / k;
     var o = ctx.createOscillator(); o.type = 'sine';
-    var f = rnd(280, 460);
+    var f = rnd(280, 460) * k;
     o.frequency.setValueAtTime(f, t);
     o.frequency.exponentialRampToValueAtTime(f * 0.35, t + d);
     var og = ctx.createGain();
@@ -362,7 +425,7 @@
     o.connect(og); out(og, 0.3);
     var ns = ctx.createBufferSource(); ns.buffer = bufWhite;
     var nlp = ctx.createBiquadFilter(); nlp.type = 'lowpass';
-    nlp.frequency.setValueAtTime(1800, t); nlp.frequency.exponentialRampToValueAtTime(300, t + d);
+    nlp.frequency.setValueAtTime(1800 * k, t); nlp.frequency.exponentialRampToValueAtTime(300, t + d);
     var ng = ctx.createGain();
     ng.gain.setValueAtTime(0.0001, t);
     ng.gain.exponentialRampToValueAtTime(0.05 * level, t + 0.006);
@@ -373,27 +436,37 @@
     ns.start(t, Math.random() * 2); ns.stop(t + d + 0.02);
   }
 
-  function squeegee(speed, wetness) {
+  // dirt 0..1: how black the pushed water is. 0 = bright silky swish, 1 = low thick gurgle
+  function squeegee(speed, wetness, dirt) {
     if (!ready()) return;
-    var s = clamp01(speed), w = clamp01(wetness === undefined ? 0.5 : wetness);
+    var s = clamp01(speed), w = clamp01(wetness === undefined ? 0.5 : wetness), m = clamp01(dirt);
     if (s <= 0.001) {
-      var m = squeegeeV.nodes;
-      if (m && m.ls !== 0) { setT(m.swG.gain, 0, 0.06); setT(m.gG.gain, 0, 0.15); m.ls = 0; m.lw = -1; }
+      var q = squeegeeV.nodes;
+      if (q && !q.quiet) {
+        setT(q.swG.gain, 0, 0.06); setT(q.silkG.gain, 0, 0.08); setT(q.gG.gain, 0, 0.15);
+        gateReset(q, true);
+      }
       squeegeeV.active(false); squeegeeV.dt(); return;
     }
     var n = squeegeeV.ensure(); squeegeeV.active(true);
     var dt = squeegeeV.dt();
-    if (Math.abs(n.ls - s) >= 0.01 || Math.abs(n.lw - w) >= 0.01) {
-      n.ls = s; n.lw = w;
-      setT(n.swG.gain, 0.05 + 0.3 * s, 0.05);
-      setT(n.bp.frequency, 300 + 900 * s, 0.06);
+    if (changed(n, s, w, m)) {
+      var c = 1 - m;
+      setT(n.swG.gain, (0.05 + 0.3 * s) * (1 - 0.1 * m), 0.05);
+      setT(n.bp.frequency, (420 + 1250 * s) * (1 - 0.6 * m), 0.08);
       setT(n.bp.Q, 1.6 - 0.6 * w, 0.1);
-      setT(n.gG.gain, w * (0.15 + 0.35 * s), 0.12);
-      setT(n.glp.frequency, 380 + 300 * s, 0.15);
+      setT(n.bp2.frequency, 1900 - 1300 * m, 0.1);
+      setT(n.silkBp.frequency, 3400 + 1500 * s, 0.08);
+      setT(n.silkG.gain, (0.02 + 0.2 * s) * (0.45 + 0.55 * w) * c * c, 0.08);
+      setT(n.gG.gain, w * (0.15 + 0.35 * s) * (0.8 + 1.1 * m), 0.12);
+      setT(n.glp.frequency, (400 + 300 * s) * (1 - 0.1 * m), 0.15);
+      setT(n.gmodD.gain, 260 - 40 * m, 0.15);
+      setT(n.glugD.gain, 0.75 * m, 0.15);
     }
-    if (s > 0.45) {
-      var rate = (s - 0.45) * 7 * (0.4 + 0.6 * w);  // squelches per second
-      if (Math.random() < rate * dt) squelch(0.5 + 0.5 * s);
+    var push = s - 0.45 + 0.3 * m;
+    if (push > 0) {
+      var rate = push * 7 * (0.4 + 0.6 * w) * (0.7 + 0.8 * m);  // squelches per second
+      if (Math.random() < rate * dt) squelch(0.5 + 0.5 * s, m);
     }
   }
 
@@ -479,6 +552,116 @@
     for (var k = 0; k < 3; k++) {
       (function (delay) { typeof setTimeout !== "undefined" && setTimeout(function () { try { bubbleBlip(0.6); } catch (e) {} }, delay); })(120 + k * rnd(60, 110));
     }
+  }
+
+  // dried mud lump breaking: dry snap + short crumb tail
+  function crack() {
+    if (!ready()) return;
+    var t = now();
+    if (lastCrack >= 0 && t - lastCrack < CRACK_MIN_GAP) return;
+    if (!acquire()) return;
+    lastCrack = t;
+    var ns = ctx.createBufferSource(); ns.buffer = bufWhite;
+    var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = rnd(1700, 2500); bp.Q.value = 1.2;
+    var g = ctx.createGain(); env(g, t, 0.7, 0.001, 0.03);
+    ns.connect(bp); bp.connect(g); out(g, 0.08);
+    // tiny woody knock gives the snap some weight
+    var o = ctx.createOscillator(); o.type = 'triangle';
+    var f = rnd(480, 640);
+    o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.45, t + 0.03);
+    var og = ctx.createGain(); env(og, t, 0.1, 0.001, 0.035);
+    o.connect(og); out(og, 0.05);
+    // crumbs rolling off
+    var cs = ctx.createBufferSource(); cs.buffer = bufCrackle; cs.playbackRate.value = rnd(0.75, 1);
+    var cbp = ctx.createBiquadFilter(); cbp.type = 'bandpass'; cbp.frequency.value = 2800; cbp.Q.value = 0.7;
+    var cg = ctx.createGain(); env(cg, t + 0.02, 0.65, 0.012, 0.17);
+    cs.connect(cbp); cbp.connect(cg); out(cg, 0.1);
+    releaseAt(cs);
+    ns.start(t, Math.random() * 2); ns.stop(t + 0.05);
+    o.start(t); o.stop(t + 0.06);
+    cs.start(t, Math.random() * 2); cs.stop(t + 0.22);
+  }
+
+  // swell, sag, then close: keeps a sound present for all of dur (env() alone fades much earlier)
+  function flow(g, t, peak, atk, dur) {
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + atk);
+    g.gain.exponentialRampToValueAtTime(peak * 0.45, t + dur * 0.7);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  }
+
+  // dirty water going down the drain: 0.3-0.7 s falling gurgle
+  function drain(amount) {
+    if (!ready()) return;
+    var a = clamp01(amount), t = now();
+    if (a <= 0.01) return;
+    if (lastDrain >= 0 && t - lastDrain < DRAIN_MIN_GAP) return;
+    if (!acquire()) return;
+    lastDrain = t;
+    var d = 0.3 + 0.38 * a, lv = 0.35 + 0.65 * a;
+    // rush of water
+    var ns = ctx.createBufferSource(); ns.buffer = bufWhite;
+    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 1;
+    lp.frequency.setValueAtTime(1900, t); lp.frequency.exponentialRampToValueAtTime(320, t + d);
+    var g = ctx.createGain(); flow(g, t, 0.13 * lv, 0.025, d);
+    ns.connect(lp); lp.connect(g); out(g, 0.35);
+    // glugging pipe: resonant low noise + falling tone, both chopped by a slowing wobble
+    var chop = ctx.createGain(); chop.gain.value = 0.55;
+    var lfo = ctx.createOscillator(); lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(rnd(13, 16), t); lfo.frequency.exponentialRampToValueAtTime(6, t + d);
+    var lfoD = ctx.createGain(); lfoD.gain.value = 0.45;
+    lfo.connect(lfoD); lfoD.connect(chop.gain);
+    var bs = ctx.createBufferSource(); bs.buffer = bufBrown;
+    var blp = ctx.createBiquadFilter(); blp.type = 'lowpass'; blp.Q.value = 6;
+    blp.frequency.setValueAtTime(750, t); blp.frequency.exponentialRampToValueAtTime(260, t + d);
+    var bg = ctx.createGain(); bg.gain.value = 1;
+    bs.connect(blp); blp.connect(bg); bg.connect(chop);
+    var o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(rnd(360, 430), t); o.frequency.exponentialRampToValueAtTime(130, t + d);
+    var og = ctx.createGain(); og.gain.value = 0.22;
+    o.connect(og); og.connect(chop);
+    var cg = ctx.createGain(); flow(cg, t, 0.36 * lv, 0.03, d);
+    chop.connect(cg); out(cg, 0.35);
+    releaseAt(ns);
+    ns.start(t, Math.random() * 1.5); ns.stop(t + d + 0.02);
+    bs.start(t, Math.random() * 2); bs.stop(t + d + 0.02);
+    lfo.start(t); lfo.stop(t + d + 0.02);
+    o.start(t); o.stop(t + d + 0.02);
+  }
+
+  // C major pentatonic, G4..A6: two sections share a note, the second one adds the next note up
+  var SECTION_NOTES = [392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
+
+  // soft round bell; upper partials fade out as the pitch climbs so it never gets shrill
+  function chime(t, freq, peak, dur) {
+    var hi = clamp01((2000 - freq) / 1600);
+    var o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = freq;
+    var g = ctx.createGain(); env(g, t, peak, 0.008, dur);
+    var o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = freq * 2;
+    var g2 = ctx.createGain(); env(g2, t, peak * (0.06 + 0.22 * hi), 0.006, dur * 0.5);
+    var o3 = ctx.createOscillator(); o3.type = 'sine'; o3.frequency.value = freq * 2.756;
+    var g3 = ctx.createGain(); env(g3, t, peak * (0.02 + 0.14 * hi), 0.004, dur * 0.22);
+    o.connect(g); o2.connect(g2); o3.connect(g3);
+    out(g, 0.45); out(g2, 0.45); out(g3, 0.3);
+    o.start(t); o.stop(t + dur + 0.05);
+    o2.start(t); o2.stop(t + dur * 0.5 + 0.05);
+    o3.start(t); o3.stop(t + dur * 0.22 + 0.05);
+    return o;
+  }
+
+  // n-th freshly cleaned section (0..23)
+  function section(n) {
+    if (!ready()) return;
+    n = +n; n = n > 0 ? Math.floor(Math.min(n, 23)) : 0;
+    var t0 = now() + 0.005, t = t0;
+    if (lastSection >= 0 && t < lastSection + SECTION_GAP) t = lastSection + SECTION_GAP;
+    if (t - t0 > 0.5) return;                    // enough bells queued already
+    if (!acquire()) return;
+    lastSection = t;
+    var k = n >> 1, peak = 0.13 - 0.04 * n / 23;
+    var last = chime(t, SECTION_NOTES[k], peak, 0.75);
+    if (n & 1) last = chime(t + 0.075, SECTION_NOTES[Math.min(k + 1, SECTION_NOTES.length - 1)], peak * 0.6, 0.75);
+    releaseAt(last);
   }
 
   // C major pentatonic, C5 upwards
@@ -589,7 +772,10 @@
     splash: safe(splash),
     reveal: safe(reveal),
     win: safe(win),
-    tap: safe(tap)
+    tap: safe(tap),
+    crack: safe(crack),
+    section: safe(section),
+    drain: safe(drain)
   };
 
   root.CarpetAudio = api;

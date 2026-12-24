@@ -1,64 +1,67 @@
-# 洗地毯 (Carpet Wash) — module contract
+# 洗地毯 — 模块约定（第二版：付出才有收获）
 
-Mobile-first HTML5 canvas game. Plain ES2020, no libraries, no network assets, no images/audio files:
-everything (graphics, carpet patterns, sounds) is generated procedurally and is original.
-Final build = ONE self-contained `dist/index.html` produced by `build.sh` that inlines, in this order:
-`src/patterns.js`, `src/audio.js`, `src/game.js` into `src/index.html` (placeholder `/*__SCRIPTS__*/`).
-Each file is a classic script (no import/export) that attaches ONE global:
-`window.CarpetPatterns`, `window.CarpetAudio`, `window.CarpetGame`.
+手机竖屏 HTML5 canvas 小游戏。纯 ES2020 classic script，无库、无网络资源、无图片音频文件，画面声音全部程序生成且原创。
+`build.sh` 按顺序把 `src/patterns.js`、`src/audio.js`、`src/sim.js`、`src/game.js` 内联进 `src/index.html` → `dist/index.html`。
+每个文件只挂一个全局：`CarpetPatterns`、`CarpetAudio`、`CarpetSim`、`CarpetGame`。
 
-## Game design summary (what the modules serve)
-A very dirty carpet lies flat, filling the screen (portrait). The player cleans it with 3 tools:
-1. **喷枪 Spray (pressure washer)** — hold & drag: removes loose grime partly, soaks the carpet with
-   dirty water, leaves visible bright streaks where the jet passes. Water mist particles.
-2. **刷子 Brush (foam scrub)** — hold & drag (scrub back & forth): lays white foam, loosens stubborn
-   stains (stains cannot be removed by spray alone).
-3. **刮板 Squeegee** — drag: pushes dirty water + loosened dirt ahead of the blade, and behind the blade
-   the carpet shows its true vivid colours in a crisp stripe. The most satisfying moment.
-Clean % meter; at ≥ 97 % the level finishes with a before/after comparison, stars, coins.
-Hidden things under dirt (coins, lost little trinkets) are found while cleaning. Coins buy tool upgrades.
-Each level = new carpet (new pattern + seed), gradually dirtier / more stains.
-TOUCH RULE: the tool's working point is EXACTLY the touch point. Tool graphics are drawn so their working
-part (nozzle jet target / brush head centre / squeegee blade line) sits on the touch point.
-Look: clean, bright, appealing — not muddy/meaty, no fake "sticker / old wood / crumpled paper" textures.
+## 玩法（像真的洗地毯）
+脏有深度，一层一层洗：
+1. **喷枪冲透**：冲走表面浮灰，把地毯冲湿冲透（soak）；冲碎干泥块；把刷松的脏从毛里冲到水里。
+2. **刷子搓泡**：只有冲透的地方才起泡；来回搓，把深层脏和污渍搓进泡沫（loose）。泡沫吸满脏（loose 到上限）就搓不动了，要冲掉再搓。
+3. **刮板刮走**：只带走水和水里的脏。没被水冲开的脏还在毛里，刮不掉。水脏到饱和后喷枪也冲不出更多，要先刮走。
+于是形成「冲 → 搓 → 冲 → 刮」一轮，深的地方要好几轮，水从黑到清。
+- 普通污渍：要来回搓。**油渍**（第 3 张起）：先打上泡沫，泡一会儿变软再搓。**干泥块**（第 5 张起）：刷子没用，要用喷枪对准冲一会儿才碎。
+- 没有自动过关，也不替玩家清掉剩下的脏。干净度 ≥90% 才能收工（★），≥95% ★★，≥99% ★★★。「找脏处」会圈出剩下的脏和该用的工具。
+- TOUCH RULE：工具的作用点必须正好在手指触点上。
+- 画面干净明亮，不要泥肉感、贴纸/旧木头/皱纸质感；脏的颜色是灰褐，不发红。
 
-## window.CarpetPatterns  (src/patterns.js)
+## window.CarpetSim（src/sim.js，纯计算，无 DOM，可在 node 里直接跑）
+坐标单位是格子（cell），x 向右 0..gw，y 向下 0..gh。所有数组长度 gw*gh，按行存。
 ```js
-CarpetPatterns.list            // array of {id, name /*Chinese*/}, at least 8 distinct original designs
-CarpetPatterns.render(id, w, h, seed) -> HTMLCanvasElement   // clean carpet, w×h px, deterministic
-  // rich saturated colours, fibre/pile texture (subtle per-pixel noise + fine directional fibres),
-  // fringe/tassels at the two short ends optional (drawn inside w×h), looks like a real woven rug from above.
-CarpetPatterns.dirt(w, h, seed, level) -> { grime: Float32Array, stain: Float32Array, tint: [r,g,b] }
-  // per-pixel 0..1 amounts, length w*h, row-major. grime: overall layered dirt, uneven
-  // (heavier near edges/centre path, footprint tracks, blotches, gradient). stain: few stubborn spots
-  // (coffee rings, mud splats, juice); count grows with level (level 1 = 3..4 stains, level 10 = ~12).
-  // tint = dominant dirt colour (greyish brown, NOT red/meaty), e.g. [96,84,66].
-CarpetPatterns.pickForLevel(level) -> id
+CarpetSim.PASS=0.90, STAR2=0.95, STAR3=0.99
+CarpetSim.params(level) -> {depth, hard, oil, crust, stains...}      // 难度参数，只读
+CarpetSim.create({gw, gh, level, seed, dirt, mask}) -> s
+   // dirt = CarpetPatterns.dirt(gw,gh,seed,level)；mask = Float32Array 0..1 地毯覆盖率(流苏缝=0)，可省略
+s.surf   0..1   表面浮灰            s.deep   0..~3  深层脏（越大越深，越黑越看不见花纹）
+s.stain  0..~2.5 污渍               s.kind   Uint8  污渍种类：0 无 1 普通 2 油渍     s.soft 0..1 油渍被泡软的程度
+s.crust  0..1   干泥块              s.loose  0..1   搓松、藏在泡沫/毛里的脏（上限 1）
+s.foam   0..1   泡沫                s.soak   0..1   湿透程度（≥0.5 才起泡）
+s.water  0..~1.2 表面积水           s.waterDirt 0..1 水的脏度（0 清，1 黑）
+s.sheen, s.flash 0..1  刮过/冲过的短暂高光（sim 负责衰减）
+s.surf0, s.deep0, s.stain0, s.crust0  初始值（只读）
+s.rowDirty(Uint8Array gh), s.dMin, s.dMax   需要重画的行；画完由 game 清零（dMin=gh,dMax=-1）
+s.nz, s.nz2 (Float32Array 0..1 噪声), s.mask
+s.tint, s.stainCol, s.oilCol, s.crustCol, s.looseCol, s.waterCol   [r,g,b] 0..255 参考色
+CarpetSim.setTools(s, {sprayR, sprayPow, brushR, brushPow, bladeHalf})   // 半径单位=格子；升级或改尺寸后要重调
+CarpetSim.spray(s, pts, dt) -> {lifted}                   // pts=[[x,y],...]，本帧路径，含起点
+CarpetSim.brush(s, pts, dt) -> {loosened, moved, rub}     // rub 0..1 = 来回搓的力度
+CarpetSim.bladeBegin(s,x,y); CarpetSim.bladeMove(s,x,y) -> removed; CarpetSim.bladeEnd(s) -> 倒回地毯的水量
+s.blade = {x,y,nx,ny,half,K,wl,dl,active}   // wl/dl: 刮板前每 0.5 格的水量/脏量；(nx,ny)=前进方向
+CarpetSim.slotPos(s,k,cx,cy) -> [x,y]        // 第 k 个刮板槽位的位置
+CarpetSim.tick(s, dt)                        // 每帧调一次：变干、泡沫消退、油渍泡软、脏水回渗
+CarpetSim.measure(s) -> s.clean (0..1)       // 每 ~6 帧调一次；同时更新 s.foamSum, s.waterSum, s.stars(0..3), s.sec
+CarpetSim.visible(s,i) -> 0..1               // 这一格现在看起来有多脏
+CarpetSim.takeSections(s) -> [{x0,y0,x1,y1}] // 自上次调用后新洗净的分区（4x6 块，各只报一次）→ 小奖励
+CarpetSim.takeEdge(s) -> [[x,y],...]         // 从地毯边缘流走的水滴位置（画水滴用）
+CarpetSim.takeHint(s) -> null | 'dryBrush'|'fullFoam'|'unflushed'|'deepUnder'|'dirtyWater'|'crust'|'oilWait'
+                                             // 玩家正在做无用功时的原因，调用即清空
+CarpetSim.hotspots(s, max) -> [{x,y,r,need,amount}]  // 剩余最脏的几处，need='spray'|'brush'|'squeegee'
+s.out = {water, dirt}                        // 累计刮出地毯外的水量/脏量
+s.stroke = {water, dirt}                     // 当前/最近一次刮水刮走的水量/脏量；dirt/water≈水的黑度
 ```
-w,h will be around 360×640 (game uses a reduced-resolution simulation grid; it may call with smaller
-sizes like 180×320 for the dirt maps and full size for the carpet). Must run < 150 ms on mobile for 720×1280.
 
-## window.CarpetAudio  (src/audio.js)
-WebAudio, synthesised (noise buffers + filters + oscillators). Must be safe if AudioContext missing.
+## window.CarpetAudio（src/audio.js）
+第一版接口全部保留（unlock setMuted muted spray scrub squeegee stopAll pop coin splash reveal win tap），新增可选参数和单发音：
 ```js
-CarpetAudio.unlock()                 // call on first pointerdown (resume context)
-CarpetAudio.setMuted(bool); CarpetAudio.muted -> bool
-CarpetAudio.spray(intensity 0..1)    // continuous loop: high-pressure water hiss + splatter; 0 = fade out
-CarpetAudio.scrub(intensity 0..1)    // continuous: bristles + foam squish/bubbles; 0 = fade out
-CarpetAudio.squeegee(speed 0..1, wetness 0..1) // continuous: wet rubber squelch/swish + water
-                                     // gurgle; louder & brighter with speed, wetter with wetness
-CarpetAudio.stopAll()
-CarpetAudio.pop()                    // one-shot: foam bubble pop
-CarpetAudio.coin()                   // one-shot: pleasant found-item chime
-CarpetAudio.splash()                 // one-shot: water splash (bucket / end of squeegee stroke)
-CarpetAudio.reveal(progress 0..1)    // one-shot soft rising tone; pitch rises with progress (milestones)
-CarpetAudio.win()                    // one-shot: satisfying completion jingle (original melody)
-CarpetAudio.tap()                    // one-shot: UI tap
+spray(intensity, load=0)          // load 0..1：正从毛里冲出多少脏 → 水声更闷更浑厚；冲干净后变清脆
+scrub(intensity, lather=1)        // lather 0..1：泡沫多少。0 = 干刷的沙沙声，1 = 湿滑绵密的泡沫声
+squeegee(speed, wetness, dirt=0)  // dirt 0..1：水有多脏 → 厚重咕噜；越干净越清亮的“唰——”
+crack()                           // 干泥块碎裂，干脆的小“咔”
+section(n)                        // 第 n 块分区洗净的“叮”，音高随 n 0..23 逐级上升（五声音阶）
+drain(amount 0..1)                // 脏水冲进地漏的一小段哗哗声
 ```
-Continuous sounds are called every frame with the current value; implementation must smooth
-(setTargetAtTime) so calling 60×/s is cheap and click-free. Audio must sound wet & ASMR-ish, never harsh.
+连续音每帧都会调用，必须平滑、便宜、不爆音；缺 AudioContext 时安全。
 
-## window.CarpetGame  (src/game.js)
-`CarpetGame.start(rootElement)` builds the whole UI inside `#app`, uses CarpetPatterns & CarpetAudio.
-Exposes for tests: `CarpetGame.debug = { state, cleanPercent(), setTool(name), level }`.
-Saves progress in localStorage key `carpetwash.v1` (level, coins, upgrades, best stars, collected items).
+## window.CarpetGame（src/game.js）
+`CarpetGame.start(rootElement)`。存档键仍是 `carpetwash.v1`，旧存档（level coins up best items tut muted cleaned）必须能继续用，新字段缺了要有默认值。
+测试用：`CarpetGame.debug = { state, level, tool, save, layout, cleanPercent(), setTool(name), step(n,dt), stroke(points,tool), render(), closeOverlays(), finish(), ui }`，`debug.state` 是 sim 的 s（game 自己的字段也挂在上面）。
