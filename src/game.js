@@ -6,36 +6,41 @@
   'use strict';
 
   // ------------------------------------------------------------------ constants
+  // Chinese is the source text; the English page loads src/en.js, which fills window.CarpetText
+  function T(zh, vars) {
+    const t = (window.CarpetText || {})[zh] || zh;
+    return vars ? t.replace(/\{(\w+)\}/g, (m, k) => vars[k]) : t;
+  }
   const SAVE_KEY = 'carpetwash.v1';
   const MILESTONES = [0.25, 0.5, 0.75, 0.9, 0.95, 0.99];
-  const MILESTONE_TEXT = ['花纹露出来了', '洗掉一半脏了', '大半干净了', '达标！还能更干净', '★★ 很干净', '★★★ 一尘不染'];
+  const MILESTONE_TEXT = [T('花纹露出来了'), T('洗掉一半脏了'), T('大半干净了'), T('达标！还能更干净'), T('★★ 很干净'), T('★★★ 一尘不染')];
   // progress bar: the last 10% gets a third of the width, that is where the effort goes
   const BAR = [[0, 0], [0.9, 0.62], [0.95, 0.78], [0.99, 0.93], [1, 1]];
   const UPGRADES = [
-    { id: 'squeegee', name: '宽刮板', desc: '刮板更宽，一次带走更多脏水', costs: [60, 140, 260, 420] },
-    { id: 'spray', name: '强力喷枪', desc: '冲透更快，冲得更宽，更容易冲碎泥块', costs: [50, 120, 230, 380] },
-    { id: 'brush', name: '大刷头', desc: '刷头更大，搓得更深（要先冲透）', costs: [50, 120, 230, 380] }
+    { id: 'squeegee', name: T('宽刮板'), desc: T('刮板更宽，一次带走更多脏水'), costs: [60, 140, 260, 420] },
+    { id: 'spray', name: T('强力喷枪'), desc: T('冲透更快，冲得更宽，更容易冲碎泥块'), costs: [50, 120, 230, 380] },
+    { id: 'brush', name: T('大刷头'), desc: T('刷头更大，搓得更深（要先冲透）'), costs: [50, 120, 230, 380] }
   ];
   const ITEMS = [
-    { id: 'coin', name: '金币' }, { id: 'key', name: '旧钥匙' }, { id: 'button', name: '纽扣' },
-    { id: 'car', name: '玩具小车' }, { id: 'ring', name: '小戒指' }, { id: 'marble', name: '玻璃珠' },
-    { id: 'clip', name: '发夹' }, { id: 'dice', name: '骰子' }, { id: 'pencil', name: '铅笔头' }
+    { id: 'coin', name: T('金币') }, { id: 'key', name: T('旧钥匙') }, { id: 'button', name: T('纽扣') },
+    { id: 'car', name: T('玩具小车') }, { id: 'ring', name: T('小戒指') }, { id: 'marble', name: T('玻璃珠') },
+    { id: 'clip', name: T('发夹') }, { id: 'dice', name: T('骰子') }, { id: 'pencil', name: T('铅笔头') }
   ];
   const TUTORIAL = [                               // shown one at a time while washing the first carpet
-    { tool: 'spray', text: '按住拖动，把地毯冲湿' },
-    { tool: 'brush', text: '换刷子，来回刷出泡沫' },
-    { tool: 'squeegee', text: '换刮板，从上往下刮，花纹就出来了' }
+    { tool: 'spray', text: T('按住拖动，把地毯冲湿') },
+    { tool: 'brush', text: T('换刷子，来回刷出泡沫') },
+    { tool: 'squeegee', text: T('换刮板，从上往下刮，花纹就出来了') }
   ];
   const HINTS = {                                  // text, tool that helps
-    dryBrush: ['底下还是干的，泡沫洗不进去，先用喷枪冲透', 'spray'],
-    fullFoam: ['泡沫吸满脏了，用喷枪冲开', 'spray'],
-    unflushed: ['脏还藏在毛里，先冲再刮', 'spray'],
-    deepUnder: ['底下还有一层脏，要用刷子搓', 'brush'],
-    dirtyWater: ['水已经黑了，先用刮板刮走', 'squeegee'],
-    crust: ['干泥块太硬，先用喷枪冲湿再搓', 'spray'],
-    oilWait: ['油渍先让泡沫泡一会儿，再来回搓', '']
+    dryBrush: [T('底下还是干的，泡沫洗不进去，先用喷枪冲透'), 'spray'],
+    fullFoam: [T('泡沫吸满脏了，用喷枪冲开'), 'spray'],
+    unflushed: [T('脏还藏在毛里，先冲再刮'), 'spray'],
+    deepUnder: [T('底下还有一层脏，要用刷子搓'), 'brush'],
+    dirtyWater: [T('水已经黑了，先用刮板刮走'), 'squeegee'],
+    crust: [T('干泥块太硬，先用喷枪冲湿再搓'), 'spray'],
+    oilWait: [T('油渍先让泡沫泡一会儿，再来回搓'), '']
   };
-  const RESULT_TITLE = ['洗好了，还留了点脏', '洗得很干净！', '一尘不染！'];
+  const RESULT_TITLE = [T('洗好了，还留了点脏'), T('洗得很干净！'), T('一尘不染！')];
   const STRIP_H = 46;                              // css px between carpet and tool bar (bucket, finish, find)
 
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -337,7 +342,7 @@
     ctx = cv.getContext('2d');
 
     const top = el('div', 'cw-top', null, wrap); ui.top = top;
-    ui.level = el('div', 'cw-pill', '第 1 张', top);
+    ui.level = el('div', 'cw-pill', T('第 {n} 张', { n: 1 }), top);
     const prog = el('div', 'cw-prog', null, top);
     ui.progFill = el('div', 'cw-prog-fill', null, prog);
     ui.progStars = [0.9, 0.95, 0.99].map((m) => {
@@ -349,7 +354,7 @@
     ui.coinPill = el('div', 'cw-pill cw-coinpill', '<span class="cw-coin"></span><span>0</span>', top);
     ui.coinText = ui.coinPill.lastChild;
     ui.mute = el('button', 'cw-ibtn', ICON.sound, top);
-    ui.mute.setAttribute('aria-label', '静音');
+    ui.mute.setAttribute('aria-label', T('静音'));
     ui.mute.addEventListener('click', () => {
       save.muted = !save.muted; store();
       try { audio().setMuted(save.muted); } catch (e) { /* ignore */ }
@@ -358,15 +363,15 @@
     });
 
     const bar = el('div', 'cw-bar', null, wrap); ui.bar = bar;
-    ui.upBtn = el('button', 'cw-side', ICON.up + '<span>升级</span><i class="cw-dot"></i>', bar);
+    ui.upBtn = el('button', 'cw-side', ICON.up + '<span>' + T('升级') + '</span><i class="cw-dot"></i>', bar);
     ui.upDot = ui.upBtn.querySelector('.cw-dot');
     ui.tools = {};
-    for (const [id, name] of [['spray', '喷枪'], ['brush', '刷子'], ['squeegee', '刮板']]) {
+    for (const [id, name] of [['spray', T('喷枪')], ['brush', T('刷子')], ['squeegee', T('刮板')]]) {
       const b = el('button', 'cw-tool', ICON[id] + '<span>' + name + '</span>', bar);
       b.addEventListener('click', () => { b.classList.remove('need'); setTool(id); aCall('tap'); });
       ui.tools[id] = b;
     }
-    ui.bookBtn = el('button', 'cw-side', ICON.book + '<span>收藏</span>', bar);
+    ui.bookBtn = el('button', 'cw-side', ICON.book + '<span>' + T('收藏') + '</span>', bar);
     ui.upBtn.addEventListener('click', () => { aCall('tap'); openUpgrades(); });
     ui.bookBtn.addEventListener('click', () => { aCall('tap'); openBook(); });
 
@@ -375,9 +380,9 @@
     ui.bucket = el('div', 'cw-bucket', null, strip);
     ui.bucketCv = makeCanvas(72, 76); ui.bucket.appendChild(ui.bucketCv);
     ui.bucketText = el('div', null, '', ui.bucket);
-    ui.done = el('button', 'cw-done', '收工', strip);
+    ui.done = el('button', 'cw-done', T('收工'), strip);
     ui.done.addEventListener('click', () => { if (!ui.done.classList.contains('show')) return; aCall('tap'); finishLevel(false); });
-    ui.find = el('button', 'cw-find', ICON.find + '<span>找脏处</span>', strip);
+    ui.find = el('button', 'cw-find', ICON.find + '<span>' + T('找脏处') + '</span>', strip);
     ui.find.addEventListener('click', () => { if (!ui.find.classList.contains('show')) return; aCall('tap'); findDirt(); });
     ui.hint = el('div', 'cw-hint', '', wrap);
 
@@ -404,7 +409,7 @@
   }
   function refreshHud() {
     if (!S) return;
-    ui.level.textContent = '第 ' + S.level + ' 张';
+    ui.level.textContent = T('第 {n} 张', { n: S.level });
     ui.coinText.textContent = String(save.coins);
     let canBuy = false;
     for (const u of UPGRADES) { const lv = save.up[u.id]; if (lv < u.costs.length && save.coins >= u.costs[lv]) canBuy = true; }
@@ -1151,7 +1156,7 @@
   function findDirt() {
     if (!S || S.finished || overlayOpen) return;
     const list = Sim().hotspots(S, 5) || [];
-    if (!list.length) { showHint('找不到明显的脏处了'); return; }
+    if (!list.length) { showHint(T('找不到明显的脏处了')); return; }
     S.spots = { list, t: 0 };
     const sum = {}; let best = list[0].need;
     for (const h of list) { sum[h.need] = (sum[h.need] || 0) + h.amount; if (sum[h.need] > sum[best]) best = h.need; }
@@ -1220,7 +1225,7 @@
     vibrate(18);
     sparkleBurst(x, y, 12, 16, '#fff3b0');
     const name = (ITEMS.find(i => i.id === it.type) || {}).name || '';
-    floatText(it.type === 'coin' ? '+15' : '发现 ' + name + '！', x, y - 26, true);
+    floatText(it.type === 'coin' ? '+15' : T('发现 {name}！', { name }), x, y - 26, true);
   }
   function drawPoppingItems(c) {
     for (const it of S.items) {
@@ -1296,7 +1301,7 @@
     const n = S.finished ? 0 : stars;
     if (ui.doneStars === n) return;
     ui.doneStars = n;
-    if (n) ui.done.innerHTML = '收工 <i>' + '★'.repeat(n) + '</i>';
+    if (n) ui.done.innerHTML = T('收工') + ' <i>' + '★'.repeat(n) + '</i>';
     ui.done.classList.toggle('show', n > 0);
     ui.done.classList.toggle('best', n === 3);
   }
@@ -1310,7 +1315,7 @@
     const lv = 0.9 * (1 - Math.exp(-S.bucketL / 16));
     const key = Math.round(lv * 80) + '|' + Math.round(S.bucketC * 40);
     const txt = Math.round(lit);
-    if (S.bucketTxt !== txt) { S.bucketTxt = txt; ui.bucketText.innerHTML = '<small>脏水</small>' + txt + ' 升'; }
+    if (S.bucketTxt !== txt) { S.bucketTxt = txt; ui.bucketText.innerHTML = '<small>' + T('脏水') + '</small>' + T('{n} 升', { n: txt }); }
     if (key === S.bucketKey) return;
     S.bucketKey = key;
     const c = ui.bucketCv.getContext('2d');
@@ -1500,7 +1505,7 @@
     if (!S || S.finished) return false;
     if (P.id !== null) endStroke();
     Sim().measure(S);
-    if (!force && S.clean < Sim().PASS) { updateDone(0); showHint('还差一点，要洗到 90% 才能收工'); return false; }
+    if (!force && S.clean < Sim().PASS) { updateDone(0); showHint(T('还差一点，要洗到 90% 才能收工')); return false; }
     S.finished = true; S.spots = null;
     S.finalClean = S.clean; S.finalStars = Math.max(1, starsFor(S.clean));
     S.ending = { t: 0, dur: 1.5, won: false };
@@ -1568,7 +1573,7 @@
     const box = el('div', 'cw-cmp', null, card);
     box.style.width = cw + 'px'; box.style.height = ch + 'px';
     const cc = makeCanvas(cw * dpr, ch * dpr); box.appendChild(cc);
-    el('div', 'cw-cmp-l', '之前', box); el('div', 'cw-cmp-r', '之后', box);
+    el('div', 'cw-cmp-l', T('之前'), box); el('div', 'cw-cmp-r', T('之后'), box);
     const cx = cc.getContext('2d'), before = S.before, k0 = dpr;
     let div = 1, animT = 0;
     const draw = () => {
@@ -1608,11 +1613,11 @@
     cc.addEventListener('pointerup', () => { dragging = false; });
     cc.addEventListener('pointercancel', () => { dragging = false; });
     const mm = Math.floor(S.time / 60), ss = Math.floor(S.time % 60);
-    el('div', 'cw-stats', `<span>干净度 ${pctText(S.finalClean)}</span><span>刮出脏水 ${Math.round(litres())} 升</span><span>用时 ${mm}:${String(ss).padStart(2, '0')}</span><span><i class="cw-coin"></i>+${coins}</span>` + (S.found ? `<span>发现 ${S.found} 件宝物 +${S.coinsFound}</span>` : ''), card);
-    if (stars < 3) el('p', null, stars === 1 ? '洗到 95% 有两颗星，金币更多' : '洗到 99% 有三颗星，金币最多', card);
+    el('div', 'cw-stats', `<span>${T('干净度 {p}', { p: pctText(S.finalClean) })}</span><span>${T('刮出脏水 {n} 升', { n: Math.round(litres()) })}</span><span>${T('用时 {t}', { t: mm + ':' + String(ss).padStart(2, '0') })}</span><span><i class="cw-coin"></i>+${coins}</span>` + (S.found ? `<span>${T('发现 {n} 件宝物 +{c}', { n: S.found, c: S.coinsFound })}</span>` : ''), card);
+    if (stars < 3) el('p', null, stars === 1 ? T('洗到 95% 有两颗星，金币更多') : T('洗到 99% 有三颗星，金币最多'), card);
     const btns = el('div', 'cw-btns', null, card);
     if (stars < 3) {
-      const more = el('button', 'cw-btn gray', '再洗一会儿', btns);
+      const more = el('button', 'cw-btn gray', T('再洗一会儿'), btns);
       more.addEventListener('click', () => {
         if (left) return;
         left = true;
@@ -1620,7 +1625,7 @@
         closeOverlay(ov); resumeLevel();
       });
     }
-    const btn = el('button', 'cw-btn', '下一张地毯', btns);
+    const btn = el('button', 'cw-btn', T('下一张地毯'), btns);
     btn.addEventListener('click', () => {
       if (left) return;
       left = true;
@@ -1634,7 +1639,7 @@
     if (P.id !== null) endStroke();
     const ov = overlay();
     const card = el('div', 'cw-card', null, ov);
-    el('h2', null, '升级工具', card);
+    el('h2', null, T('升级工具'), card);
     const list = el('div', null, null, card);
     const coinLine = el('p', null, '', card);
     const render = () => {
@@ -1648,7 +1653,7 @@
         const lvr = el('div', 'cw-lv', null, tx);
         for (let k = 0; k < u.costs.length; k++) el('i', k < lv ? 'f' : '', null, lvr);
         const maxed = lv >= u.costs.length;
-        const b = el('button', 'cw-btn', maxed ? '已满级' : `<span class="cw-coin"></span>${u.costs[lv]}`, row);
+        const b = el('button', 'cw-btn', maxed ? T('已满级') : `<span class="cw-coin"></span>${u.costs[lv]}`, row);
         b.disabled = maxed || save.coins < u.costs[lv];
         b.addEventListener('click', () => {
           if (maxed || save.coins < u.costs[lv]) return;
@@ -1659,7 +1664,7 @@
       }
     };
     render();
-    const close = el('button', 'cw-btn gray', '返回', card);
+    const close = el('button', 'cw-btn gray', T('返回'), card);
     close.addEventListener('click', () => { aCall('tap'); closeOverlay(ov); });
   }
   function openBook() {
@@ -1667,9 +1672,9 @@
     if (P.id !== null) endStroke();
     const ov = overlay();
     const card = el('div', 'cw-card', null, ov);
-    el('h2', null, '收藏册', card);
+    el('h2', null, T('收藏册'), card);
     const got = ITEMS.filter(i => save.items[i.id] > 0).length;
-    el('p', null, `已收集 ${got} / ${ITEMS.length} 种 · 洗净地毯 ${save.cleaned | 0} 张`, card);
+    el('p', null, T('已收集 {got} / {all} 种 · 洗净地毯 {n} 张', { got, all: ITEMS.length, n: save.cleaned | 0 }), card);
     const grid = el('div', 'cw-grid', null, card);
     for (const it of ITEMS) {
       const n = save.items[it.id] | 0;
@@ -1678,9 +1683,9 @@
       const x = c.getContext('2d');
       if (n) { x.drawImage(itemSprite(it.id, 92), 0, 0); }
       else { x.fillStyle = '#e3f0f1'; x.beginPath(); x.arc(46, 46, 30, 0, Math.PI * 2); x.fill(); x.fillStyle = '#b5cfd2'; x.font = 'bold 30px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('?', 46, 48); }
-      el('div', null, n ? `${it.name} ×${n}` : '？？？', cell);
+      el('div', null, n ? `${it.name} ×${n}` : T('？？？'), cell);
     }
-    const close = el('button', 'cw-btn gray', '返回', card);
+    const close = el('button', 'cw-btn gray', T('返回'), card);
     close.addEventListener('click', () => { aCall('tap'); closeOverlay(ov); });
   }
   // something new on this carpet: one line above the rug, never a card, so the washing is not interrupted
@@ -1688,10 +1693,10 @@
     if (S.level === 1 && !save.tut2) { startCoach(); return; }
     const pr = Sim().params(S.level);
     const news = [
-      ['soak', !pr.dryHelp, '这张更厚：先冲到颜色变深，再刷'],
-      ['rinse', !pr.rinseHelp, '脏变多了：刷完再冲一遍，然后刮'],
-      ['oil', pr.oil > 0, '有油渍：打上泡沫泡一会儿，再来回搓'],
-      ['crust', pr.crust > 0, '有干泥块：先用喷枪冲湿，再搓开']
+      ['soak', !pr.dryHelp, T('这张更厚：先冲到颜色变深，再刷')],
+      ['rinse', !pr.rinseHelp, T('脏变多了：刷完再冲一遍，然后刮')],
+      ['oil', pr.oil > 0, T('有油渍：打上泡沫泡一会儿，再来回搓')],
+      ['crust', pr.crust > 0, T('有干泥块：先用喷枪冲湿，再搓开')]
     ].filter(r => r[1] && !save.seen[r[0]]);
     if (!news.length) { nudgeUpgrade(); return; }
     for (const r of news) save.seen[r[0]] = true;
@@ -1700,7 +1705,7 @@
   }
   // coins waiting to be spent make the next carpets needlessly tiring: say so once per carpet
   function nudgeUpgrade() {
-    if (S.level > 1 && UPGRADES.some(u => save.up[u.id] < u.costs.length && save.coins >= u.costs[save.up[u.id]])) showHint('金币够升级工具了，升级后洗得更省力', 4000);
+    if (S.level > 1 && UPGRADES.some(u => save.up[u.id] < u.costs.length && save.coins >= u.costs[save.up[u.id]])) showHint(T('金币够升级工具了，升级后洗得更省力'), 4000);
   }
   // ------------------------------------------------------------------ first carpet: learn by doing
   // The next tool glows and one line says what to do; it moves on when enough of the rug is wet / foamy / wiped.
