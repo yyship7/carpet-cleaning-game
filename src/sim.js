@@ -12,7 +12,8 @@
   const PASS = 0.90, STAR2 = 0.95, STAR3 = 0.99;
   const SEC_X = 4, SEC_Y = 6;
   const WATER_MAX = 1.2;         // surface water a cell can hold
-  const LATHER = 0.5;            // soak needed before the brush foams
+  const LATHER = 0.5;            // soak needed before the foam gets into the pile and cleans
+  const FOAM_SPREAD = 1.25;      // foam spreads this much wider than the bristles
   const SLICE = 24;              // slow processes run on 1/SLICE of the rows per tick
   // how much each kind of dirt counts in the clean % (moving dirt along its way already earns part of the credit)
   const W_SURF = 0.3, W_LOOSE = 0.88, W_WATER = 0.7;
@@ -45,7 +46,7 @@
     const k = 1 - Math.exp(-(L - 1) / 16);
     return {
       level: L,
-      depth: 0.60 + 1.45 * k + 0.02 * Math.min(30, L - 1),                            // average layers of embedded dirt
+      depth: 0.58 + 1.50 * k + 0.02 * Math.min(30, L - 1) + (L > 1 ? 0.07 : 0),  // average layers of embedded dirt
       hard: 0.80 + 0.55 * k,                                // how firmly it sits (more scrubbing, more soaking)
       stain: Math.min(1.7, 0.9 + 0.06 * (L - 1)),          // stain strength
       oil: L < 3 ? 0 : Math.min(0.55, 0.28 + 0.03 * (L - 3)), // share of stains that are oil
@@ -262,16 +263,21 @@
   }
   function brushStamp(s, gx, gy, R, e, b, C) {
     const { gw, gh, surf, deep, stain, kind, soft, crust, loose, foam, soak, nz } = s;
-    const hard = s.p.hard, R2 = R * R;
-    const x0 = Math.max(0, Math.floor(gx - R)), x1 = Math.min(gw - 1, Math.ceil(gx + R));
-    const y0 = Math.max(0, Math.floor(gy - R)), y1 = Math.min(gh - 1, Math.ceil(gy + R));
+    const hard = s.p.hard, R2 = R * R, RF = R * FOAM_SPREAD, qF = FOAM_SPREAD * FOAM_SPREAD;
+    const x0 = Math.max(0, Math.floor(gx - RF)), x1 = Math.min(gw - 1, Math.ceil(gx + RF));
+    const y0 = Math.max(0, Math.floor(gy - RF)), y1 = Math.min(gh - 1, Math.ceil(gy + RF));
     const kd = e * T.deep * (0.75 + 0.5 * b) / hard, ks = e * T.stain * (0.3 + 0.9 * b) / hard;
     for (let y = y0; y <= y1; y++) {
       const dy = y + 0.5 - gy;
       for (let x = x0; x <= x1; x++) {
         const dx = x + 0.5 - gx, q = (dx * dx + dy * dy) / R2;
-        if (q > 1) continue;
-        const i = y * gw + x, w = q < 0.6 ? 1 : 1 - (q - 0.6) / 0.4 * 0.8;
+        if (q > qF) continue;
+        const i = y * gw + x;
+        if (q > 1) {                                              // suds squeezed out around the brush head: looks only, no cleaning
+          if (crust[i] <= 0.12) foam[i] = Math.min(1, foam[i] + e * T.foam * 0.7 * (qF - q) / (qF - 1) * (0.6 + 0.8 * nz[i]));
+          continue;
+        }
+        const w = q < 0.6 ? 1 : 1 - (q - 0.6) / 0.4 * 0.8;
         C.area++;
         if (crust[i] > 0.12) {                                    // bristles skate over dry mud, but grind it once it is wet
           if (soak[i] < 0.25) { C.crust++; continue; }
@@ -281,7 +287,7 @@
         }
         const wet = soak[i] >= LATHER ? 1 : Math.pow(soak[i] / LATHER, 3) * 0.12;
         if (wet < 1) C.dry++;
-        foam[i] = Math.min(1, foam[i] + e * T.foam * w * wet * (0.6 + 0.8 * nz[i]));
+        foam[i] = Math.min(1, foam[i] + e * T.foam * w * (0.6 + 0.4 * wet) * (0.6 + 0.8 * nz[i]));
         const lather = wet * Math.min(1, 0.15 + foam[i] * 1.7);
         const lo = loose[i], room = lo < 0.6 ? 1 : lo < 1 ? (1 - lo) / 0.4 : 0;  // dirty foam cleans worse, full foam not at all
         if (surf[i] > 0) { const du = Math.min(surf[i], e * 0.01 * w); surf[i] -= du; loose[i] = Math.min(1, loose[i] + du * W_SURF); }
@@ -328,7 +334,7 @@
     s.water[i] = w * 0.03;
     if (lo > 0) { const c = lo * (wet ? 0.12 : 0.03); s.loose[i] = lo - c; dirt += c; if (s.loose[i] < 0.004) s.loose[i] = 0; }
     if (s.surf[i] > 0) { const c = s.surf[i] * (wet ? 0.22 : 0.06); s.surf[i] -= c; dirt += c * W_SURF; }
-    s.foam[i] = f * 0.3;
+    s.foam[i] = f * 0.02;                       // the blade wipes the foam away and shows what is underneath
     if (wet) { vol += Math.max(0, s.soak[i] - 0.42) * 0.3; s.soak[i] = Math.min(s.soak[i], 0.42); s.sheen[i] = 1; }
     if (s.loose[i] > 0.35) C.loose++; else if (s.deep[i] + s.stain[i] > 0.3) C.deep++;
     b.wl[k] += vol; b.dl[k] += dirt;

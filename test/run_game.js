@@ -161,7 +161,7 @@ if (want('rules')) {
     pev('pointerdown', cssX(20), cssY(y)); for (let k = 0; k < 120; k++) { pev('pointermove', cssX(S.gw / 2 + S.gw * 0.35 * Math.sin(k / 8)), cssY(y)); tick(1); if (hintText()) seen = hintText(); }
     pev('pointerup', cssX(20), cssY(y)); tick(1);
     for (let x = 30; x < S.gw - 30; x++) foam = Math.max(foam, S.foam[(y | 0) * S.gw + x]);
-    check(foam < 0.1, '干地毯刷不起泡', 'foam=' + foam.toFixed(2)); check(/干|冲/.test(seen), '干刷时提示先冲透', seen || '没有提示');
+    check(foam > 0.5, '干地毯也能刷出泡沫', 'foam=' + foam.toFixed(2)); check(/干|冲/.test(seen), '干刷时提示先冲透', seen || '没有提示');
     const deepDrop = 1 - dirtSums()[1] / dry[1]; check(deepDrop < 0.02, '干刷几乎洗不掉深层脏', (deepDrop * 100).toFixed(2) + '%');
     secs(6);
   }

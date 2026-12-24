@@ -22,13 +22,13 @@
     { id: 'clip', name: '发夹' }, { id: 'dice', name: '骰子' }, { id: 'pencil', name: '铅笔头' }
   ];
   const TUTORIAL = [
-    { tool: 'spray', title: '① 喷枪冲透', text: '慢慢冲，把地毯冲湿冲透。颜色变深了才算透，干的地方刷不起泡。' },
+    { tool: 'spray', title: '① 喷枪冲透', text: '慢慢冲，把地毯冲湿冲透。颜色变深了才算透，干的地方泡沫洗不进去。' },
     { tool: 'brush', title: '② 刷子搓泡', text: '来回搓，把毛里的脏搓进泡沫。泡沫变成棕色，就是吸满了。' },
     { tool: 'spray', title: '③ 再冲一遍', text: '把棕色泡沫冲开，脏才会跑到水里。' },
     { tool: 'squeegee', title: '④ 刮板刮走', text: '把脏水一路推出地毯。<br>脏得深的地方要多洗几轮，水会从黑变清。' }
   ];
   const HINTS = {                                  // text, tool that helps
-    dryBrush: ['还是干的，刷不起泡，先用喷枪冲透', 'spray'],
+    dryBrush: ['底下还是干的，泡沫洗不进去，先用喷枪冲透', 'spray'],
     fullFoam: ['泡沫吸满脏了，用喷枪冲开', 'spray'],
     unflushed: ['脏还藏在毛里，先冲再刮', 'spray'],
     deepUnder: ['底下还有一层脏，要用刷子搓', 'brush'],
@@ -674,7 +674,7 @@
           let k = d / DMAX * DN | 0; if (k > DN) k = DN;
           let al = deepA[k] * (0.93 + 0.14 * n1); if (al > 0.97) al = 0.97;
           const q = d > 3 ? 1 : d / 3;
-          const sd = (1.5 - 0.68 * q) * (1.06 - 0.38 * wet) * (0.9 + 0.2 * n2);
+          const sd = (1.08 - 0.3 * q) * (1.06 - 0.38 * wet) * (0.9 + 0.2 * n2);
           r = (tint[0] + 6) * sd * al; g = (tint[1] + 6) * sd * al; b = (tint[2] + 10) * sd * al; a = al;
         }
         // --- stains
@@ -705,11 +705,11 @@
           const al = lo * (0.5 + 0.18 * n2) * (f > 0.3 ? 0.6 : 1), sd = 1.05 - 0.25 * lo;
           r = looseCol[0] * sd * al + r * (1 - al); g = looseCol[1] * sd * al + g * (1 - al); b = looseCol[2] * sd * al + b * (1 - al); a = al + a * (1 - al);
         }
-        // --- dry dust: pale haze on top, the first thing to lift
+        // --- caked grime on top: dark brown, nearly hides the pattern, the first thing to lift
         const su = surf[i];
         if (su > 0.01) {
-          const al = su * (0.46 + 0.2 * n1) * (1 - 0.6 * wet) * (1 - 0.55 * (st > 1 ? 1 : st)), v = 0.95 + 0.1 * n2;
-          r = 186 * v * al + r * (1 - al); g = 180 * v * al + g * (1 - al); b = 168 * v * al + b * (1 - al); a = al + a * (1 - al);
+          const al = su * (0.62 + 0.2 * n1) * (1 - 0.35 * wet) * (1 - 0.55 * (st > 1 ? 1 : st)), v = 0.86 + 0.2 * n2;
+          r = tint[0] * v * al + r * (1 - al); g = tint[1] * v * al + g * (1 - al); b = tint[2] * v * al + b * (1 - al); a = al + a * (1 - al);
         }
         // --- dry mud clods: raised, lit from the top-left, cracked
         const c = crust[i];
@@ -749,16 +749,16 @@
         let wa2 = so * 0.18 + wet * 0.5 + (w > 1 ? 1 : w) * 0.22;
         if (wa2 > 1) wa2 = 1;
         wd[p + 3] = wa2 * 190 * cov;
-        // --- foam mask + how full of dirt the foam is (white -> beige -> brown)
+        // --- foam mask + how full of dirt the foam is (stays white for long, brown only when nearly full)
         let fa = 0;
-        if (f > 0.03) { const t = (f - 0.03) / 0.42; fa = t >= 1 ? 1 : t * t * (3 - 2 * t); }
+        if (f > 0.03) { const t = (f - 0.03) / 0.3; fa = t >= 1 ? 1 : t * t * (3 - 2 * t); }
         fa *= cov;
-        md[p + 3] = fa * 245;
+        md[p + 3] = fa * 252;
         if (fa > 0) {
           let q = lo + (w > 0.1 ? waterDirt[i] * 0.12 : 0); if (q > 1) q = 1;
           const q2 = q * q;
           dd[p] = 214 - 100 * q2; dd[p + 1] = 190 - 108 * q2; dd[p + 2] = 150 - 104 * q2;
-          dd[p + 3] = (q > 0.7 ? 0.56 + (q - 0.7) * 0.2 : q * 0.8) * (0.86 + 0.14 * n1) * 255;
+          dd[p + 3] = (0.1 * q + 0.46 * q2 * q2) * (0.86 + 0.14 * n1) * 255;
         } else dd[p + 3] = 0;
       }
     }
