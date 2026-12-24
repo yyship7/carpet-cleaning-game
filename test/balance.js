@@ -31,8 +31,8 @@ class Bot {
     Math.random = rng(seed ^ 0x9999);
     const s = Sim.create({ gw: GW, gh: GH, level, seed, dirt: P.dirt(GW, GH, seed, level) });
     const [us, ub, uq] = triple(up);
-    this.sprayR = (19 + 3.5 * us) / CELL; this.brushR = (24 + 4.5 * ub) / CELL; this.half = (44 + 11 * uq) / CELL;
-    Sim.setTools(s, { sprayR: this.sprayR, sprayPow: 1 + 0.13 * us, brushR: this.brushR, brushPow: 1 + 0.13 * ub, bladeHalf: this.half });
+    this.sprayR = (22 + 2.75 * us) / CELL; this.brushR = (28 + 3.5 * ub) / CELL; this.half = (50 + 9.5 * uq) / CELL;
+    Sim.setTools(s, { sprayR: this.sprayR, sprayPow: 1.08 + 0.11 * us, brushR: this.brushR, brushPow: 1.08 + 0.11 * ub, bladeHalf: this.half });
     this.attach(s, seed ^ 0x1234);
   }
   attach(s, seed) {     // also used by run_game.js, which drives the real game with pointer events instead
@@ -246,7 +246,7 @@ async function main() {
   }
   // difficulty: with the same tools every later carpet takes longer; with upgrades it still needs more rounds than the first
   const pure = levels.map(l => res.find(r => r.strat === 6 && r.level === l && r.seed === 0 && (r.fixed || (l === 1 && !r.fixed)))).filter(Boolean);
-  const T = (r) => r.t99 || LIMIT + (1 - r.clean) * 1000;            // ran out of time: rank by what was left
+  const T = (r) => r.t99 ? r.t90 + r.t99 : 2 * LIMIT + (1 - r.clean) * 1000;   // time to 90 % + time to 99 %; ran out of time: rank by what was left
   for (let k = 1; k < pure.length; k++) check(T(pure[k]) > T(pure[k - 1]), `第${pure[k].level}关 同样工具 没有比第${pure[k - 1].level}关更难 (${T(pure[k]).toFixed(0)} / ${T(pure[k - 1]).toFixed(0)})`);
   const own = levels.map(l => res.find(r => r.strat === 6 && r.level === l && r.seed === 0 && !r.fixed)).filter(Boolean);
   for (let k = 1; k < own.length; k++) check(own[k].rounds >= own[k - 1].rounds, `第${own[k].level}关 用了 ${own[k].rounds} 轮，比第${own[k - 1].level}关 (${own[k - 1].rounds} 轮) 少`);

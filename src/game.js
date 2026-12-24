@@ -33,7 +33,7 @@
     unflushed: ['脏还藏在毛里，先冲再刮', 'spray'],
     deepUnder: ['底下还有一层脏，要用刷子搓', 'brush'],
     dirtyWater: ['水已经黑了，先用刮板刮走', 'squeegee'],
-    crust: ['干泥块要用喷枪对准冲碎', 'spray'],
+    crust: ['干泥块太硬，先用喷枪冲湿再搓', 'spray'],
     oilWait: ['油渍先让泡沫泡一会儿，再来回搓', '']
   };
   const RESULT_TITLE = ['洗好了，还留了点脏', '洗得很干净！', '一尘不染！'];
@@ -304,15 +304,15 @@
   const FX = { sprayLoad: 0, scrubAmt: 0, lather: 0, sqSpeed: 0, sqWet: 0, sqDirt: 0, lastVib: 0, lastPop: 0, lastCrack: -9, brushRot: 0, wetFade: 1 };
 
   // ------------------------------------------------------------------ tool sizes (css px)
-  const sqHalfCss = () => 44 + 11 * save.up.squeegee;
-  const sprayRCss = () => 19 + 3.5 * save.up.spray;
-  const brushRCss = () => 24 + 4.5 * save.up.brush;
+  const sqHalfCss = () => 50 + 9.5 * save.up.squeegee;
+  const sprayRCss = () => 22 + 2.75 * save.up.spray;
+  const brushRCss = () => 28 + 3.5 * save.up.brush;
   function applyTools() {
     if (!S) return;
     const k = 2 / (L.sx + L.sy);                  // css px -> cells
     Sim().setTools(S, {
-      sprayR: sprayRCss() * k, sprayPow: 1 + 0.13 * save.up.spray,
-      brushR: brushRCss() * k, brushPow: 1 + 0.13 * save.up.brush,
+      sprayR: sprayRCss() * k, sprayPow: 1.08 + 0.11 * save.up.spray,
+      brushR: brushRCss() * k, brushPow: 1.08 + 0.11 * save.up.brush,
       bladeHalf: sqHalfCss() * k
     });
   }
@@ -1425,28 +1425,34 @@
   }
 
   const PROBE = [[0, 0], [0.55, 0], [-0.55, 0], [0, 0.55], [0, -0.55]];
+  function crustUnder(gx, gy, rg) {
+    let watch = null;
+    for (const [u, v] of PROBE) { const i = cellAt(gx + u * rg, gy + v * rg); if (i >= 0 && S.crust[i] >= 0.15) (watch = watch || []).push(i); }
+    return watch;
+  }
+  function crackBroken(watch) {
+    if (!watch) return;
+    for (const i of watch) if (S.crust[i] < 0.15 && S.time - FX.lastCrack > 0.13) {
+      FX.lastCrack = S.time; aCall('crack'); vibrate(10);
+      const cc = S.crustCol;
+      for (let k = 0; k < 7; k++) {
+        const a = Math.random() * Math.PI * 2, s = 50 + Math.random() * 110, m = 0.8 + Math.random() * 0.35;
+        spawn(6, L.cx + (i % S.gw) * L.sx, L.cy + (i / S.gw | 0) * L.sy, Math.cos(a) * s, Math.sin(a) * s, 0.3 + Math.random() * 0.3, 1.5 + Math.random() * 2.2, `rgb(${Math.min(255, cc[0] * m) | 0},${Math.min(255, cc[1] * m) | 0},${Math.min(255, cc[2] * m) | 0})`);
+      }
+      return;
+    }
+  }
   function useSpray(grid, dt) {
     const R = sprayRCss(), rg = R / L.sx, [gx, gy] = grid[grid.length - 1];
     // which mud clods are under the jet, to hear them break
-    let watch = null;
-    for (const [u, v] of PROBE) { const i = cellAt(gx + u * rg, gy + v * rg); if (i >= 0 && S.crust[i] >= 0.15) (watch = watch || []).push(i); }
+    const watch = crustUnder(gx, gy, rg);
     const res = Sim().spray(S, grid, dt);
     // "very dirty" is measured against the strongest lift seen lately, so it fits any level and upgrade
     const rate = (res && res.lifted || 0) / (dt * rg * rg);
     S.liftPeak = Math.max(rate, 0.3, (S.liftPeak || 0) * (1 - dt * 0.02));
     const load = clamp(rate / (S.liftPeak * 0.7), 0, 1);
     FX.sprayLoad = lerp(FX.sprayLoad, load, 0.2);
-    if (watch) {
-      for (const i of watch) if (S.crust[i] < 0.15 && S.time - FX.lastCrack > 0.13) {
-        FX.lastCrack = S.time; aCall('crack'); vibrate(10);
-        const cc = S.crustCol;
-        for (let k = 0; k < 7; k++) {
-          const a = Math.random() * Math.PI * 2, s = 50 + Math.random() * 110, m = 0.8 + Math.random() * 0.35;
-          spawn(6, L.cx + (i % S.gw) * L.sx, L.cy + (i / S.gw | 0) * L.sy, Math.cos(a) * s, Math.sin(a) * s, 0.3 + Math.random() * 0.3, 1.5 + Math.random() * 2.2, `rgb(${Math.min(255, cc[0] * m) | 0},${Math.min(255, cc[1] * m) | 0},${Math.min(255, cc[2] * m) | 0})`);
-        }
-        break;
-      }
-    }
+    crackBroken(watch);
     // mist + droplets from the impact point; they turn brown while the jet is lifting a lot of dirt
     const dirtyCol = waterRGB(0.25 + 0.5 * FX.sprayLoad, 0.25), css = `rgb(${dirtyCol[0]},${dirtyCol[1]},${dirtyCol[2]})`;
     for (let k = 0; k < 5; k++) {
@@ -1455,7 +1461,9 @@
     }
   }
   function useBrush(grid, dt) {
-    const res = Sim().brush(S, grid, dt), R = brushRCss(), rg = R / L.sx, [gx, gy] = grid[grid.length - 1];
+    const R = brushRCss(), rg = R / L.sx, [gx, gy] = grid[grid.length - 1], watch = crustUnder(gx, gy, rg);
+    const res = Sim().brush(S, grid, dt);
+    crackBroken(watch);
     let f = 0, n = 0;
     for (const [u, v] of PROBE) { const i = cellAt(gx + u * rg, gy + v * rg); if (i >= 0) { f += S.foam[i]; n++; } }
     FX.lather = lerp(FX.lather, n ? clamp(f / n * 1.3, 0, 1) : 0, 0.25);
@@ -1683,8 +1691,9 @@
   function maybeIntro() {
     const pr = Sim().params(S.level), rows = [];
     if (pr.oil > 0 && !save.seen.oil) rows.push(['oil', '油渍', '先打上泡沫，泡到颜色变浅，再来回搓。']);
-    if (pr.crust > 0 && !save.seen.crust) rows.push(['crust', '干泥块', '刷子刷不动。用喷枪对准一处冲，直到碎开。']);
-    if (!rows.length || overlayOpen) return;
+    if (pr.crust > 0 && !save.seen.crust) rows.push(['crust', '干泥块', '干着刷不动。先用喷枪冲湿，再冲碎或搓开都行。']);
+    if (overlayOpen) return;
+    if (!rows.length) { nudgeUpgrade(); return; }
     const ov = overlay(), card = el('div', 'cw-card', null, ov);
     el('h2', null, '新的脏东西', card);
     for (const r of rows) {
@@ -1693,7 +1702,11 @@
       el('div', 'tx', `<b>${r[1]}</b><small style="font-size:14px;line-height:1.45">${r[2]}</small>`, row);
     }
     const ok = el('button', 'cw-btn', '开始洗', card);
-    ok.addEventListener('click', () => { aCall('tap'); for (const r of rows) save.seen[r[0]] = true; store(); closeOverlay(ov); });
+    ok.addEventListener('click', () => { aCall('tap'); for (const r of rows) save.seen[r[0]] = true; store(); closeOverlay(ov); nudgeUpgrade(); });
+  }
+  // coins waiting to be spent make the next carpets needlessly tiring: say so once per carpet
+  function nudgeUpgrade() {
+    if (S.level > 1 && UPGRADES.some(u => save.up[u.id] < u.costs.length && save.coins >= u.costs[save.up[u.id]])) showHint('金币够升级工具了，升级后洗得更省力', 4000);
   }
   function showTutorial() {
     overlayOpen = true;

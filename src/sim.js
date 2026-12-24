@@ -18,7 +18,7 @@
   const W_SURF = 0.3, W_LOOSE = 0.88, W_WATER = 0.7;
 
   const T = {                    // rates per second (spray) or per cell of travel (brush)
-    surf: 34, soak: 17, flush: 24, water: 26, crust: 1.5,
+    surf: 34, soak: 17, flush: 24, water: 26, crust: 3.2,
     foam: 0.030, deep: 0.031, stain: 0.030
   };
 
@@ -42,12 +42,12 @@
   // ------------------------------------------------------------------ difficulty
   function params(level) {
     const L = Math.max(1, level | 0);
-    const k = 1 - Math.exp(-(L - 1) / 11);
+    const k = 1 - Math.exp(-(L - 1) / 16);
     return {
       level: L,
-      depth: 0.50 + 2.55 * k + 0.02 * Math.min(30, L - 1),                            // average layers of embedded dirt
-      hard: 0.72 + 1.38 * k,                                // how firmly it sits (more scrubbing, more soaking)
-      stain: Math.min(2.4, 0.9 + 0.12 * (L - 1)),          // stain strength
+      depth: 0.60 + 1.45 * k + 0.02 * Math.min(30, L - 1),                            // average layers of embedded dirt
+      hard: 0.80 + 0.55 * k,                                // how firmly it sits (more scrubbing, more soaking)
+      stain: Math.min(1.7, 0.9 + 0.06 * (L - 1)),          // stain strength
       oil: L < 3 ? 0 : Math.min(0.55, 0.28 + 0.03 * (L - 3)), // share of stains that are oil
       crust: L < 5 ? 0 : Math.min(9, 2 + Math.floor((L - 5) / 2)) // number of dried mud lumps
     };
@@ -80,7 +80,7 @@
       const v = g ? g[i] : 0.7, t = clamp((v - 0.45) / 0.55, 0, 1);
       s.surf[i] = clamp(0.35 + 0.65 * v, 0, 1);
       // light areas have one thin layer; edges, walking path and footprints are packed deep
-      s.deep[i] = Math.min(4.5, p.depth * (0.42 + 1.25 * Math.pow(t, 1.4)) * (0.92 + 0.16 * s.nz[i]));
+      s.deep[i] = Math.min(3.2, p.depth * (0.42 + 1.25 * Math.pow(t, 1.4)) * (0.92 + 0.16 * s.nz[i]));
       if (st && st[i] > 0.02) { s.stain[i] = st[i] * p.stain; s.kind[i] = 1; }
     }
     if (p.oil > 0) pickOil(s, p, rnd);
@@ -273,7 +273,12 @@
         if (q > 1) continue;
         const i = y * gw + x, w = q < 0.6 ? 1 : 1 - (q - 0.6) / 0.4 * 0.8;
         C.area++;
-        if (crust[i] > 0.12) { C.crust++; continue; }             // bristles skate over dried mud
+        if (crust[i] > 0.12) {                                    // bristles skate over dry mud, but grind it once it is wet
+          if (soak[i] < 0.25) { C.crust++; continue; }
+          const c = Math.min(crust[i], e * 0.022 * w * (0.4 + 0.8 * b)); crust[i] -= c; loose[i] = Math.min(1, loose[i] + c * 0.7);
+          if (crust[i] > 0.12) continue;
+          crust[i] = 0;
+        }
         const wet = soak[i] >= LATHER ? 1 : Math.pow(soak[i] / LATHER, 3) * 0.12;
         if (wet < 1) C.dry++;
         foam[i] = Math.min(1, foam[i] + e * T.foam * w * wet * (0.6 + 0.8 * nz[i]));
@@ -427,7 +432,7 @@
       for (let i = y * gw, e = i + gw; i < e; i++) {
         if (soak[i] > 0) { if (water[i] < 0.05) soak[i] = Math.max(0, soak[i] - 0.010 * D); any = true; }
         if (foam[i] > 0) {
-          if (kind[i] === 2 && foam[i] > 0.2 && stain[i] > 0) soft[i] = Math.min(1, soft[i] + 0.22 * D);   // oil soaks under foam
+          if (kind[i] === 2 && foam[i] > 0.2 && stain[i] > 0) soft[i] = Math.min(1, soft[i] + 0.4 * D);   // oil soaks under foam
           foam[i] = Math.max(0, foam[i] - 0.014 * D * (0.6 + 0.8 * nz2[i])); any = true;
         }
         if (water[i] > 0) {                      // puddles left standing dry slowly; their dirt sinks back into the pile

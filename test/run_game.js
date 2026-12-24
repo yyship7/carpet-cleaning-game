@@ -84,7 +84,7 @@ function contactSheet() {
 class Player extends Bot {
   constructor() {
     super(null); this.attach(G.state, 77);
-    const u = G.save.up; this.sprayR = (19 + 3.5 * u.spray) / L().sx; this.brushR = (24 + 4.5 * u.brush) / L().sx; this.half = (44 + 11 * u.squeegee) / L().sx;
+    const u = G.save.up; this.sprayR = (22 + 2.75 * u.spray) / L().sx; this.brushR = (28 + 3.5 * u.brush) / L().sx; this.half = (50 + 9.5 * u.squeegee) / L().sx;
     this.onShot = null; canvas.muted = true;
   }
   take(t) { if (this.tool !== t) { if (this.tool) this.wait(0.6); this.tool = t; } if (G.tool !== t) $$('.cw-tool')[{ spray: 0, brush: 1, squeegee: 2 }[t]].click(); }
@@ -227,7 +227,7 @@ if (want('rules')) {
     check(stored().up.squeegee === G.save.up.squeegee && stored().coins === G.save.coins, '升级存档', '');
     button('返回').click(); tick(1); check(!$('.cw-ov'), '升级页能关', '');
     G.setTool('squeegee'); pev('pointerdown', cssX(60), cssY(60)); tick(1); pev('pointermove', cssX(60), cssY(80)); tick(1); R0 = S.blade.half * L().sx; pev('pointerup', cssX(60), cssY(80)); tick(1);
-    check(Math.abs(R0 - (44 + 11 * G.save.up.squeegee)) < 1, '刮板真的变宽了', R0.toFixed(1) + ' css px');
+    check(Math.abs(R0 - (50 + 9.5 * G.save.up.squeegee)) < 1, '刮板真的变宽了', R0.toFixed(1) + ' css px');
     G.save.coins = 0; up.click(); tick(1); check($$('.cw-ov .cw-row .cw-btn').every(b => b.disabled), '没钱时不能买', ''); button('返回').click(); tick(1);
     book.click(); tick(1); check(/洗净地毯 1 张/.test($('.cw-ov').textContent), '收藏册', $('.cw-ov p').textContent); check($$('.cw-cell').length === 9, '收藏册九格', ''); button('返回').click(); tick(1);
     const m = $('.cw-ibtn'); m.click(); tick(1); check(G.save.muted && stored().muted, '静音开关', ''); m.click(); tick(1); check(!G.save.muted, '取消静音', '');
