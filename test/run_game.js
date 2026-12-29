@@ -16,7 +16,7 @@ const arg = {}; for (const a of process.argv.slice(2)) { const m = /^--?([\w]+)(
 const STAGE_LEVEL = +(arg.level || process.env.LEVEL || 8), SHOTS = String(arg.shots || '1,3,6,7,8,12').split(',').map(Number);
 const want = (part) => !arg.only || String(arg.only).split(',').includes(part);
 const FRAME = 1000 / 60, KEY = 'carpetwash.v1';
-const FILES = ['patterns', 'audio', 'sim', 'close', 'game'].filter(f => fs.existsSync(path.join(ROOT, 'src/' + f + '.js')));
+const FILES = ['host-web', 'patterns', 'audio', 'sim', 'close', 'game'].filter(f => fs.existsSync(path.join(ROOT, 'src/' + f + '.js')));
 
 // ---------------------------------------------------------------- results
 const fails = []; let passed = 0;

@@ -14,3 +14,4 @@
 - 平衡检查：`node test/balance.js`（不用装依赖；模拟玩家用六种打法洗第 1 到 30 张，偷懒能过关就报错）
 - 界面测试：先装 `npm install --no-save @napi-rs/canvas`，再跑 `node test/run_game.js`（截图在 test/out/；可用 `--only=shots|wash|rules|save|zoom|hidden` 分段跑）
 - 模块约定：CONTRACT.md；调研：research.md
+- 小红书小工具：`./build-xhs.sh` → carpet-xhs.zip（同一套 src，只换 src/host-xhs.js 接平台的存档、震动和按钮避让）；网页版用 src/host-web.js。测试：`npm install --no-save acorn` 后跑 `node test/xhs.js`（用 `CHROME=` 指定浏览器，已在 Chromium 61 上通过）。界面样式要兼容 Chrome 61：不用 inset、flex 的 gap、min()
