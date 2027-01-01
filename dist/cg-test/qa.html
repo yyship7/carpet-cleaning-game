@@ -4,7 +4,7 @@
 <body><iframe id="f" allow="autoplay; gamepad; fullscreen"></iframe><pre id="log"></pre>
 <script>
 // Temporary check page: runs the game in a frame of a given size, washes with real pointer events and measures the layout.
-const q = new URLSearchParams(location.search), W = +(q.get('w') || 907), H = +(q.get('h') || 510), lv = +(q.get('level') || 1);
+const q = new URLSearchParams(location.search), SRC = new URLSearchParams(location.search).get('src') || 'index.html', W = +(q.get('w') || 907), H = +(q.get('h') || 510), lv = +(q.get('level') || 1);
 const auto = q.get('auto'), touch = q.get('touch') === '1', speed = +(q.get('speed') || 1200);
 const f = document.getElementById('f'), out = document.getElementById('log'); f.width = W; f.height = H;
 if (q.get('side')) document.body.style.display = 'flex';
@@ -14,7 +14,7 @@ if (q.get('keep') !== '1') {
   localStorage.clear();
   if (lv > 1 || q.get('coins')) localStorage.setItem('carpetwash.v1', JSON.stringify({ level: lv, coins: +(q.get('coins') || 0), up, best: {}, items: { coin: 2, key: 1 }, seen: {}, tut: true, tut2: true, muted: false, cleaned: lv - 1 }));
 }
-f.src = 'index.html' + (q.get('sdk') === '0' ? '' : '?useLocalSdk=true');
+f.src = SRC + (q.get('sdk') === '0' ? '' : '?useLocalSdk=true');
 const t0 = performance.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   let w, G;
