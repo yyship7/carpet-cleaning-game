@@ -3825,8 +3825,11 @@ window.CarpetText = {
     clearTimeout(hintTimer); hintTimer = setTimeout(() => ui.hint.classList.remove('show'), ms || 2200);
   }
   function floatText(text, x, y, small) {
+    if (!small) for (const o of ui.wrap.querySelectorAll('.cw-float')) if (!o.classList.contains('small')) o.remove();   // two big lines in the same place cannot be read
     const f = el('div', 'cw-float' + (small ? ' small' : ''), null, ui.wrap);
-    f.textContent = text; f.style.left = x + 'px'; f.style.top = y + 'px';
+    f.textContent = text;
+    const half = (f.offsetWidth || 0) / 2 + 6;
+    f.style.left = clamp(x, half, Math.max(half, L.W - half)) + 'px'; f.style.top = y + 'px';
     setTimeout(() => f.remove(), 1450);
   }
 
