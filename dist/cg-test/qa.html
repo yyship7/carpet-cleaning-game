@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>QA</title><meta name="robots" content="noindex"><link rel="icon" href="data:,">
+<style>body{margin:0;background:#555;font:12px/1.35 monospace;color:#fff}#f{border:0;display:block;background:#000}#log{white-space:pre-wrap;padding:6px;margin:0;max-width:1000px}</style></head>
+<body><iframe id="f" allow="autoplay; gamepad; fullscreen"></iframe><pre id="log"></pre>
+<script>
+// Temporary check page: runs the game in a frame of a given size, washes with real pointer events and measures the layout.
+const q = new URLSearchParams(location.search), W = +(q.get('w') || 907), H = +(q.get('h') || 510), lv = +(q.get('level') || 1);
+const auto = q.get('auto'), touch = q.get('touch') === '1', speed = +(q.get('speed') || 1200);
+const f = document.getElementById('f'), out = document.getElementById('log'); f.width = W; f.height = H;
+if (q.get('side')) document.body.style.display = 'flex';
+const say = (...a) => { out.textContent += a.join(' ') + '\n'; };
+if (q.get('keep') !== '1') {
+  const up = q.get('up') ? JSON.parse(q.get('up')) : { squeegee: 0, spray: 0, brush: 0 };
+  localStorage.clear();
+  if (lv > 1 || q.get('coins')) localStorage.setItem('carpetwash.v1', JSON.stringify({ level: lv, coins: +(q.get('coins') || 0), up, best: {}, items: { coin: 2, key: 1 }, seen: {}, tut: true, tut2: true, muted: false, cleaned: lv - 1 }));
+}
+f.src = 'index.html' + (q.get('sdk') === '0' ? '' : '?useLocalSdk=true');
+const t0 = performance.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  let w, G;
+  for (;;) {
+    await sleep(30); w = f.contentWindow;
+    if (w.__qa !== 1 && w.location.href !== 'about:blank') {
+      w.__qa = 1; w.addEventListener('error', (e) => say('ERROR', e.message, e.lineno));
+      const ce = w.console.error; w.console.error = (...a) => { say('console.error', a.map(String).join(' ').slice(0, 300)); ce.apply(w.console, a); };
+    }
+    if (w.CarpetGame && w.CarpetGame.debug.state) { G = w.CarpetGame.debug; break; }
+    if (performance.now() - t0 > 15000) { say('no game after 15 s'); return; }
+  }
+  say('game up after', Math.round(performance.now() - t0), 'ms; sdk env', w.CrazyGames && w.CrazyGames.SDK && w.CrazyGames.SDK.environment, '; dpr', w.devicePixelRatio, '; frame', w.innerWidth + 'x' + w.innerHeight, '; platform', w.Plat && w.Plat.platform);
+  const $ = (s) => w.document.querySelector(s), $$ = (s) => [...w.document.querySelectorAll(s)];
+  const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map((v) => Math.round(v)).join(','); };
+  const check = (tag) => {
+    const L = G.layout; say('[' + tag + '] rug', [L.cx, L.cy, L.cx + L.cw, L.cy + L.ch].map(Math.round).join(','), '=', Math.round(L.cw) + 'x' + Math.round(L.ch));
+    const small = [], off = [], wide = [], hits = [];
+    const vis = (e) => { const r = e.getBoundingClientRect(), c = w.getComputedStyle(e); return r.width && c.visibility !== 'hidden' && +c.opacity > 0.05; };
+    const outside = (r) => r.left < -1 || r.top < -1 || r.right > w.innerWidth + 1 || r.bottom > w.innerHeight + 1;
+    for (const e of $$('#app *')) {
+      if (!vis(e) || ![...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) continue;
+      const fs = parseFloat(w.getComputedStyle(e).fontSize);
+      if (fs < 11) small.push(e.className + ':' + fs);
+      if (outside(e.getBoundingClientRect())) off.push((e.className || e.tagName) + ' ' + e.textContent.slice(0, 20) + ' ' + box(e));
+    }
+    for (const b of $$('button')) {
+      if (!vis(b)) continue;
+      if (b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1) wide.push(b.textContent.slice(0, 16) + ' ' + b.scrollWidth + '/' + b.clientWidth + ' ' + b.scrollHeight + '/' + b.clientHeight);
+      const s = b.querySelector('span'); if (s && s.getBoundingClientRect().width > b.clientWidth - 2) wide.push('text ' + b.textContent + ' ' + Math.round(s.getBoundingClientRect().width) + '/' + b.clientWidth);
+      if (outside(b.getBoundingClientRect())) off.push('btn ' + b.textContent + ' ' + box(b));
+    }
+    const bs = $$('button,.cw-bucket').filter(vis);
+    if (!$('.cw-ov')) for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) {
+      const a = bs[i].getBoundingClientRect(), b = bs[j].getBoundingClientRect();
+      if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) hits.push(bs[i].textContent + ' x ' + bs[j].textContent);
+    }
+    const card = $('.cw-card'); if (card) say('   card', box(card), 'scroll', card.scrollHeight + '/' + card.clientHeight, card.scrollWidth + '/' + card.clientWidth);
+    say('   small text:', small.join(' | ') || 'none', '; off screen:', off.join(' | ') || 'none', '; overflow:', wide.join(' | ') || 'none', '; overlaps:', hits.join(' | ') || 'none');
+  };
+  await sleep(600); check('play');
+  const o = q.get('open'); if (o) { $$('.cw-side')[o === 'up' ? 0 : 1].click(); await sleep(700); check(o); }
+  if (auto) {
+    const cv = $('.cw-canvas');
+    const ev = (t, x, y) => cv.dispatchEvent(new w.PointerEvent(t, { clientX: x, clientY: y, bubbles: true, cancelable: true, pointerId: 1, pointerType: touch ? 'touch' : 'mouse', isPrimary: true, button: t === 'pointermove' ? -1 : 0, buttons: t === 'pointerup' ? 0 : 1 }));
+    const raf = () => new Promise((r) => w.requestAnimationFrame(r)), ft = [];
+    const stroke = async (pts) => {
+      ev('pointerdown', ...pts[0]); let last = performance.now(), [x, y] = pts[0];
+      for (let k = 1; k < pts.length;) {
+        await raf(); const n = performance.now(); ft.push(n - last); let d = speed * Math.min(0.05, (n - last) / 1000); last = n;
+        while (d > 0 && k < pts.length) { const dx = pts[k][0] - x, dy = pts[k][1] - y, l = Math.hypot(dx, dy); if (l <= d) { x = pts[k][0]; y = pts[k][1]; k++; d -= l; } else { x += dx / l * d; y += dy / l * d; d = 0; } }
+        ev('pointermove', x, y);
+      }
+      await raf(); ev('pointerup', x, y); await raf();
+    };
+    const snake = (step) => { const L = G.layout, p = []; let s = 0; for (let y = L.cy + step * 0.4; y < L.cy + L.ch + step * 0.3; y += step) { p.push(s % 2 ? [L.cx + L.cw - 4, y] : [L.cx + 4, y], s % 2 ? [L.cx + 4, y] : [L.cx + L.cw - 4, y]); s++; } return p; };
+    const pick = async (id) => { $$('.cw-tool')[{ spray: 0, brush: 1, squeegee: 2 }[id]].click(); await sleep(120); };
+    const ts = Math.max(1, Math.sqrt(G.layout.cw * G.layout.ch / 235000)), stop = q.get('stop');
+    const pull = async () => { const L = G.layout, b = 105 * ts; for (let x = L.cx + b * 0.45; x < L.cx + L.cw + b * 0.3; x += b) { const X = Math.min(x, L.cx + L.cw - 8); await stroke([[X, L.cy - 6], [X, Math.min(L.cy + L.ch + 8, w.innerHeight - 2)]]); } };
+    const start = performance.now(); let round = 0;
+    while (G.cleanPercent() < 90 && round < 8) {
+      round++;
+      await pick('spray'); await stroke(snake(44 * ts)); if (stop === 'spray') { say('stopped after spray'); return; }
+      await pick('brush'); await stroke(snake(52 * ts)); if (stop === 'brush') { say('stopped after brush'); return; }
+      if (lv > 3 || round > 1) { await pick('spray'); await stroke(snake(44 * ts)); }
+      await pick('squeegee');
+      if (stop === 'mid') { const L = G.layout; await stroke([[L.cx + 50, L.cy - 6], [L.cx + 50, L.cy + L.ch + 6]]); say('stopped mid squeegee'); check('mid'); return; }
+      await pull();
+      say('round', round, 'clean', G.cleanPercent() + '%', 'after', ((performance.now() - start) / 1000).toFixed(1), 's');
+    }
+    ft.sort((a, b) => a - b); say('frame ms p50', ft[ft.length >> 1].toFixed(1), 'p95', ft[ft.length * 0.95 | 0].toFixed(1), 'max', ft[ft.length - 1].toFixed(1), 'n', ft.length);
+    await sleep(900); check('90%'); if (auto === '90') return;
+    const d = $('.cw-done'); say('finish button shown:', d.classList.contains('show'), d.textContent); d.click(); await sleep(4200); check('result');
+    say('save', (localStorage.getItem('carpetwash.v1') || '').slice(0, 170));
+    if (auto === 'next') { const b = $$('.cw-card .cw-btn').pop(); say('press', b.textContent); b.click(); await sleep(900); check('next rug'); say('level', G.level, $('.cw-pill').textContent, '; ad button possible:', w.Plat && w.Plat.canReward); }
+  }
+  say('DONE');
+})();
+</script></body></html>
